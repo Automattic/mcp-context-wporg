@@ -1,0 +1,53 @@
+{
+  "name": "@chubes4/mcp-context-wporg",
+  "version": "0.1.0",
+  "description": "MCP context server for WordPress.org — Trac, GitHub, Make blogs, Plugin Directory",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "mcp-context-wporg": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsx src/index.ts",
+    "check": "tsc --noEmit",
+    "lint": "prettier --check ."
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "mcp",
+    "wordpress",
+    "trac",
+    "context"
+  ],
+  "author": "Chris Huber",
+  "license": "GPL-2.0-or-later",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1"
+  },
+  "devDependencies": {
+    "@types/node": "^18.19.0",
+    "prettier": "^3.2.5",
+    "tsup": "^8.0.2",
+    "tsx": "^4.7.0",
+    "typescript": "^5.3.3"
+  },
+  "tsup": {
+    "entry": ["src/index.ts"],
+    "format": ["esm"],
+    "dts": false,
+    "clean": true,
+    "outDir": "dist",
+    "splitting": false,
+    "minify": false,
+    "sourcemap": false,
+    "target": "node18",
+    "platform": "node"
+  }
+}
