@@ -6,11 +6,11 @@ Designed to work with [Intelligence](https://github.com/Automattic/intelligence)
 
 ## Providers
 
-| Provider | Data Source | Status |
-|----------|-----------|--------|
-| **make** | Make WordPress blogs (core, meta, design, etc.) | Working |
-| **github** | WordPress/* GitHub repos (wordpress-develop, gutenberg, etc.) | Working |
-| **trac** | WordPress Core Trac (tickets, changesets, timeline) | Blocked — upstream challenge wall ([trac-mcp#4](https://github.com/Jameswlepage/trac-mcp/issues/4)) |
+| Provider   | Data Source                                                           | Status                                                                                              |
+| ---------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **make**   | Make WordPress blogs (core, meta, design, etc.)                       | Working                                                                                             |
+| **github** | WordPress + wp-cli GitHub orgs (every repo, queryable via search API) | Working                                                                                             |
+| **trac**   | WordPress Core Trac (tickets, changesets, timeline)                   | Blocked — upstream challenge wall ([trac-mcp#4](https://github.com/Jameswlepage/trac-mcp/issues/4)) |
 
 ## Usage
 
@@ -56,10 +56,16 @@ Two meta-tools following the load-provider / execute-tool pattern:
 
 ### GitHub provider tools
 
-- `search-issues` — Search issues/PRs across WordPress repos
-- `get-issue` — Get issue/PR details
-- `get-timeline` — Recent activity across repos
-- `list-repos` — List tracked repos (for discovery)
+Covers the `WordPress` and `wp-cli` GitHub orgs. By default every tool queries
+both orgs across their full repo set; narrow with the `org` or `repo`
+parameters when you want a focused view.
+
+- `search-issues` — Search issues/PRs across covered orgs (defaults to all). Supports `org` (`WordPress` or `wp-cli`) and `repo` (e.g. `WordPress/gutenberg`, `wp-cli/wp-cli`).
+- `get-issue` — Get issue/PR details for any repo in the covered orgs.
+- `get-timeline` — Recent activity across covered orgs in a single search-API call (drops the per-repo loop).
+- `list-repos` — List active repos in covered orgs (live from `/orgs/{org}/repos`, cached 1h). Excludes archived by default.
+
+> **Tip:** Set `GITHUB_TOKEN` to lift the unauthenticated 60-req/h core API limit to 5000-req/h. The search API has its own 30-req/min authenticated limit, which all four tools share.
 
 ### Trac provider tools (blocked upstream)
 
@@ -70,8 +76,8 @@ Two meta-tools following the load-provider / execute-tool pattern:
 
 ## Environment Variables
 
-| Variable | Description |
-|----------|-------------|
+| Variable       | Description                                                                         |
+| -------------- | ----------------------------------------------------------------------------------- |
 | `GITHUB_TOKEN` | GitHub personal access token (optional — increases rate limits for GitHub provider) |
 
 ## Development
