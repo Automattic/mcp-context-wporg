@@ -1,6 +1,6 @@
 {
   "name": "@chubes4/mcp-context-wporg",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MCP context server for WordPress.org — Trac, GitHub, Make blogs, Plugin Directory",
   "type": "module",
   "main": "dist/index.js",
