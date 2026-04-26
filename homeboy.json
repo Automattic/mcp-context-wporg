@@ -1,0 +1,12 @@
+{
+  "auto_cleanup": false,
+  "changelog_target": "CHANGELOG.md",
+  "id": "mcp-context-wporg",
+  "remote_path": "",
+  "version_targets": [
+    {
+      "file": "package.json",
+      "pattern": "\"version\": \"([0-9.]+)\""
+    }
+  ]
+}
