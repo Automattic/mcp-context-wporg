@@ -102,6 +102,19 @@ export class TracProvider implements Provider {
     }
   }
 
+  private headers(): HeadersInit {
+    const headers: Record<string, string> = {
+      "User-Agent": process.env.WPORG_TRAC_USER_AGENT || "mcp-context-wporg",
+    };
+
+    const cookie = process.env.WPORG_TRAC_COOKIE?.trim();
+    if (cookie) {
+      headers.Cookie = cookie;
+    }
+
+    return headers;
+  }
+
   private async searchTickets(
     params: Record<string, unknown>,
   ): Promise<string> {
@@ -112,14 +125,17 @@ export class TracProvider implements Provider {
 
     const queryParts: string[] = [];
     if (status) queryParts.push(`status=${status}`);
-    if (component) queryParts.push(`component=${encodeURIComponent(component)}`);
+    if (component)
+      queryParts.push(`component=${encodeURIComponent(component)}`);
     if (query) queryParts.push(`summary=~${encodeURIComponent(query)}`);
     queryParts.push(`max=${limit}`);
     queryParts.push("format=csv");
-    queryParts.push("col=id&col=summary&col=status&col=component&col=type&col=priority&col=owner&col=reporter&col=time&col=changetime");
+    queryParts.push(
+      "col=id&col=summary&col=status&col=component&col=type&col=priority&col=owner&col=reporter&col=time&col=changetime",
+    );
 
     const url = `${TRAC_BASE}/query?${queryParts.join("&")}`;
-    const response = await fetch(url);
+    const response = await fetch(url, { headers: this.headers() });
 
     if (!response.ok) {
       return JSON.stringify({
@@ -150,7 +166,7 @@ export class TracProvider implements Provider {
     if (!id) return JSON.stringify({ error: "Ticket ID is required." });
 
     const url = `${TRAC_BASE}/ticket/${id}?format=csv`;
-    const response = await fetch(url);
+    const response = await fetch(url, { headers: this.headers() });
 
     if (!response.ok) {
       return JSON.stringify({
@@ -170,7 +186,7 @@ export class TracProvider implements Provider {
     let comments: { author: string; date: string; text: string }[] = [];
     try {
       const rssUrl = `${TRAC_BASE}/ticket/${id}?format=rss`;
-      const rssResponse = await fetch(rssUrl);
+      const rssResponse = await fetch(rssUrl, { headers: this.headers() });
       if (rssResponse.ok) {
         const rssText = await rssResponse.text();
         comments = parseRssComments(rssText);
@@ -196,7 +212,7 @@ export class TracProvider implements Provider {
     const fromStr = from.toISOString().split("T")[0];
 
     const url = `${TRAC_BASE}/timeline?from=${fromStr}&daysback=${days}&ticket=on&changeset=on&wiki=on&max=${limit}&format=rss`;
-    const response = await fetch(url);
+    const response = await fetch(url, { headers: this.headers() });
 
     if (!response.ok) {
       return JSON.stringify({
@@ -218,7 +234,7 @@ export class TracProvider implements Provider {
     // Trac doesn't have a clean API for component listing.
     // We query a minimal set to extract unique components.
     const url = `${TRAC_BASE}/query?status=!closed&max=1&format=csv&group=component&col=component`;
-    const response = await fetch(url);
+    const response = await fetch(url, { headers: this.headers() });
 
     if (!response.ok) {
       // Fallback: return well-known components.
@@ -318,7 +334,12 @@ function parseRssComments(
 function parseRssItems(
   rss: string,
 ): { title: string; link: string; date: string; category: string }[] {
-  const items: { title: string; link: string; date: string; category: string }[] = [];
+  const items: {
+    title: string;
+    link: string;
+    date: string;
+    category: string;
+  }[] = [];
   const itemRegex = /<item>([\s\S]*?)<\/item>/g;
   let match;
 
@@ -336,7 +357,9 @@ function parseRssItems(
 }
 
 function extractTag(xml: string, tag: string): string | null {
-  const regex = new RegExp(`<${tag}[^>]*><!\\[CDATA\\[([\\s\\S]*?)\\]\\]><\\/${tag}>|<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`);
+  const regex = new RegExp(
+    `<${tag}[^>]*><!\\[CDATA\\[([\\s\\S]*?)\\]\\]><\\/${tag}>|<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`,
+  );
   const match = regex.exec(xml);
   return match ? (match[1] || match[2] || "").trim() : null;
 }
