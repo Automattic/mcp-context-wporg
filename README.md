@@ -6,11 +6,11 @@ Designed to work with [Intelligence](https://github.com/Automattic/intelligence)
 
 ## Providers
 
-| Provider   | Data Source                                                           | Status                                                                                              |
-| ---------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| **make**   | Make WordPress blogs (core, meta, design, etc.)                       | Working                                                                                             |
-| **github** | WordPress + wp-cli GitHub orgs (every repo, queryable via search API) | Working                                                                                             |
-| **trac**   | WordPress Core Trac (tickets, changesets, timeline)                   | Blocked — upstream challenge wall ([trac-mcp#4](https://github.com/Jameswlepage/trac-mcp/issues/4)) |
+| Provider   | Data Source                                                           | Status                                           |
+| ---------- | --------------------------------------------------------------------- | ------------------------------------------------ |
+| **make**   | Make WordPress blogs (core, meta, design, etc.)                       | Working                                          |
+| **github** | WordPress + wp-cli GitHub orgs (every repo, queryable via search API) | Working                                          |
+| **trac**   | WordPress Core Trac (tickets, changesets, timeline)                   | Requires WordPress.org auth for bot-like traffic |
 
 ## Usage
 
@@ -67,7 +67,12 @@ parameters when you want a focused view.
 
 > **Tip:** Set `GITHUB_TOKEN` to lift the unauthenticated 60-req/h core API limit to 5000-req/h. The search API has its own 30-req/min authenticated limit, which all four tools share.
 
-### Trac provider tools (blocked upstream)
+### Trac provider tools
+
+Core Trac can return `403` for unauthenticated bot-like traffic. Set
+`WPORG_TRAC_COOKIE` when using the Trac provider persistently; a dedicated
+WordPress.org user or service account is preferred over a personal browser
+session.
 
 - `search-tickets` — Search Trac tickets
 - `get-ticket` — Ticket details + comments
@@ -76,9 +81,11 @@ parameters when you want a focused view.
 
 ## Environment Variables
 
-| Variable       | Description                                                                         |
-| -------------- | ----------------------------------------------------------------------------------- |
-| `GITHUB_TOKEN` | GitHub personal access token (optional — increases rate limits for GitHub provider) |
+| Variable                | Description                                                                                              |
+| ----------------------- | -------------------------------------------------------------------------------------------------------- |
+| `GITHUB_TOKEN`          | GitHub personal access token (optional — increases rate limits for GitHub provider)                      |
+| `WPORG_TRAC_COOKIE`     | WordPress.org authentication cookie header value for Trac requests (optional, required for blocked Trac) |
+| `WPORG_TRAC_USER_AGENT` | Custom Trac request user agent (optional, defaults to `mcp-context-wporg`)                               |
 
 ## Development
 

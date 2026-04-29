@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { TracProvider } from "../src/providers/trac.js";
+
+type FetchCall = {
+  url: string;
+  headers: Record<string, string>;
+};
+
+const csv = [
+  "id,summary,status,component,type,priority,owner,reporter,time,changetime",
+  "1,First ticket,new,General,defect,normal,,reporter,2026-01-01,2026-01-02",
+].join("\n");
+
+const componentCsv = ["component", "General"].join("\n");
+
+const rss = `<?xml version="1.0"?>
+<rss><channel><item><title>Updated ticket</title><link>https://core.trac.wordpress.org/ticket/1</link><pubDate>Wed, 29 Apr 2026 00:00:00 +0000</pubDate><category>Tickets</category><description><![CDATA[Comment body]]></description><dc:creator>reporter</dc:creator></item></channel></rss>`;
+
+async function collectCalls(env: Record<string, string | undefined>) {
+  const originalFetch = globalThis.fetch;
+  const previousCookie = process.env.WPORG_TRAC_COOKIE;
+  const previousUserAgent = process.env.WPORG_TRAC_USER_AGENT;
+  const calls: FetchCall[] = [];
+
+  setEnv("WPORG_TRAC_COOKIE", env.WPORG_TRAC_COOKIE);
+  setEnv("WPORG_TRAC_USER_AGENT", env.WPORG_TRAC_USER_AGENT);
+
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({
+      url,
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
+    });
+
+    if (url.includes("format=rss")) {
+      return new Response(rss, { status: 200 });
+    }
+
+    if (url.includes("group=component")) {
+      return new Response(componentCsv, { status: 200 });
+    }
+
+    return new Response(csv, { status: 200 });
+  };
+
+  try {
+    const provider = new TracProvider();
+    await provider.execute("search-tickets", { query: "auth" });
+    await provider.execute("get-ticket", { id: 1 });
+    await provider.execute("get-timeline", { days: 1 });
+    await provider.execute("list-components", {});
+  } finally {
+    globalThis.fetch = originalFetch;
+    setEnv("WPORG_TRAC_COOKIE", previousCookie);
+    setEnv("WPORG_TRAC_USER_AGENT", previousUserAgent);
+  }
+
+  return calls;
+}
+
+function setEnv(name: string, value: string | undefined) {
+  if (value === undefined) {
+    delete process.env[name];
+    return;
+  }
+
+  process.env[name] = value;
+}
+
+const unauthenticatedCalls = await collectCalls({
+  WPORG_TRAC_COOKIE: undefined,
+  WPORG_TRAC_USER_AGENT: undefined,
+});
+
+assert.equal(unauthenticatedCalls.length, 5);
+assert.equal(
+  unauthenticatedCalls.every(
+    (call) => call.headers["user-agent"] === "mcp-context-wporg",
+  ),
+  true,
+);
+assert.equal(
+  unauthenticatedCalls.every((call) => !("cookie" in call.headers)),
+  true,
+);
+
+const authenticatedCalls = await collectCalls({
+  WPORG_TRAC_COOKIE: "wordpress_logged_in=abc; wporg_logged_in=def",
+  WPORG_TRAC_USER_AGENT: "wporg-context-smoke/1.0",
+});
+
+assert.equal(authenticatedCalls.length, 5);
+assert.equal(
+  authenticatedCalls.every(
+    (call) => call.headers["user-agent"] === "wporg-context-smoke/1.0",
+  ),
+  true,
+);
+assert.equal(
+  authenticatedCalls.every(
+    (call) =>
+      call.headers.cookie === "wordpress_logged_in=abc; wporg_logged_in=def",
+  ),
+  true,
+);
+
+assert.equal(
+  authenticatedCalls.some(
+    (call) => call.url.includes("/query?") && call.url.includes("format=csv"),
+  ),
+  true,
+);
+assert.equal(
+  authenticatedCalls.some((call) => call.url.includes("/ticket/1?format=csv")),
+  true,
+);
+assert.equal(
+  authenticatedCalls.some((call) => call.url.includes("/ticket/1?format=rss")),
+  true,
+);
+assert.equal(
+  authenticatedCalls.some((call) => call.url.includes("/timeline?")),
+  true,
+);
+assert.equal(
+  authenticatedCalls.some((call) => call.url.includes("group=component")),
+  true,
+);
+
+console.log("Trac auth smoke passed");

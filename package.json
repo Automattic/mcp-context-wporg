@@ -15,6 +15,7 @@
   "scripts": {
     "build": "tsup",
     "dev": "tsx src/index.ts",
+    "test": "tsx tests/trac-auth-smoke.ts",
     "check": "tsc --noEmit",
     "lint": "prettier --check ."
   },
@@ -40,8 +41,12 @@
     "typescript": "^5.3.3"
   },
   "tsup": {
-    "entry": ["src/index.ts"],
-    "format": ["esm"],
+    "entry": [
+      "src/index.ts"
+    ],
+    "format": [
+      "esm"
+    ],
     "dts": false,
     "clean": true,
     "outDir": "dist",
