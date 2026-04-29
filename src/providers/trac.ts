@@ -394,10 +394,13 @@ function normalizeTracQueryTicket(row: Record<string, string>) {
     component: row.component || "",
     type: row.type || "",
     priority: row.priority || "",
+    severity: row.severity || "",
+    version: row.version || row._version || "",
     owner: row.owner || "",
     reporter: row.reporter || row._reporter || "",
     created: row.time || row._created || "",
     modified: row.changetime || row.modified || "",
+    description: row.description || row._description || "",
     url: id ? `${TRAC_BASE}/ticket/${id}` : "",
   };
 }
