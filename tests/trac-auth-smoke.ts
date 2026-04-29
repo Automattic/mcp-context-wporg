@@ -7,7 +7,7 @@ type FetchCall = {
 };
 
 const csv = [
-  "id,summary,status,component,type,priority,owner,reporter,time,changetime",
+  "ticket,summary,status,component,type,priority,owner,reporter,time,changetime",
   "1,First ticket,new,General,defect,normal,,reporter,2026-01-01,2026-01-02",
 ].join("\n");
 
@@ -56,6 +56,19 @@ async function collectCalls(env: Record<string, string | undefined>) {
   }
 
   return calls;
+}
+
+async function searchTickets() {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(csv, { status: 200 });
+
+  try {
+    return JSON.parse(
+      await new TracProvider().execute("search-tickets", { query: "auth" }),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 }
 
 function setEnv(name: string, value: string | undefined) {
@@ -125,6 +138,20 @@ assert.equal(
 assert.equal(
   authenticatedCalls.some((call) => call.url.includes("group=component")),
   true,
+);
+
+const searchResult = await searchTickets();
+assert.equal(searchResult.count, 1);
+assert.equal(searchResult.tickets[0].id, 1);
+assert.equal(searchResult.tickets[0].summary, "First ticket");
+assert.equal(searchResult.tickets[0].status, "new");
+assert.equal(searchResult.tickets[0].component, "General");
+assert.equal(searchResult.tickets[0].reporter, "reporter");
+assert.equal(searchResult.tickets[0].created, "2026-01-01");
+assert.equal(searchResult.tickets[0].modified, "2026-01-02");
+assert.equal(
+  searchResult.tickets[0].url,
+  "https://core.trac.wordpress.org/ticket/1",
 );
 
 console.log("Trac auth smoke passed");
