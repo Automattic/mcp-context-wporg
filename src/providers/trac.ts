@@ -183,16 +183,7 @@ export class TracProvider implements Provider {
 
     return JSON.stringify({
       count: tickets.length,
-      tickets: tickets.map((t) => ({
-        id: t.id,
-        summary: t.summary,
-        status: t.status,
-        component: t.component,
-        type: t.type,
-        priority: t.priority,
-        owner: t.owner,
-        url: `${TRAC_BASE}/ticket/${t.id}`,
-      })),
+      tickets: tickets.map(normalizeTracQueryTicket),
     });
   }
 
@@ -374,6 +365,24 @@ function normalizeReportTicket(row: Record<string, string>) {
     created: row._created || row.time || "",
     modified: row.modified || row.changetime || "",
     description: row._description || row.description || "",
+    url: id ? `${TRAC_BASE}/ticket/${id}` : "",
+  };
+}
+
+function normalizeTracQueryTicket(row: Record<string, string>) {
+  const id = row.ticket || row.id || "";
+
+  return {
+    id: Number(id) || id,
+    summary: row.summary || "",
+    status: row.status || row._status || "",
+    component: row.component || "",
+    type: row.type || "",
+    priority: row.priority || "",
+    owner: row.owner || "",
+    reporter: row.reporter || row._reporter || "",
+    created: row.time || row._created || "",
+    modified: row.changetime || row.modified || "",
     url: id ? `${TRAC_BASE}/ticket/${id}` : "",
   };
 }
