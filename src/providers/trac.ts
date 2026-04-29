@@ -1,6 +1,14 @@
 import type { Provider, ToolDef } from "../types.js";
 
 const TRAC_BASE = "https://core.trac.wordpress.org";
+const REPORT_CACHE_TTL_MS = 5 * 60 * 1000;
+
+type ReportCacheEntry = {
+  expiresAt: number;
+  rows: Record<string, string>[];
+};
+
+const reportCache = new Map<number, ReportCacheEntry>();
 
 export class TracProvider implements Provider {
   name = "trac";
@@ -264,17 +272,11 @@ export class TracProvider implements Provider {
     const limit = clampNumber(params.limit, 20, 1, 100);
     const offset = clampNumber(params.offset, 0, 0, Number.MAX_SAFE_INTEGER);
 
-    const url = `${TRAC_BASE}/report/${id}?format=csv`;
-    const response = await fetch(url, { headers: this.headers() });
-
-    if (!response.ok) {
-      return JSON.stringify({
-        error: `Trac report ${id} fetch failed: ${response.status}`,
-      });
+    const rows = await this.getReportRows(id);
+    if ("error" in rows) {
+      return JSON.stringify(rows.error);
     }
 
-    const csv = await response.text();
-    const rows = parseCsv(csv);
     const page = rows.slice(offset, offset + limit);
 
     return JSON.stringify({
@@ -285,6 +287,34 @@ export class TracProvider implements Provider {
       limit,
       tickets: page.map(normalizeReportTicket),
     });
+  }
+
+  private async getReportRows(
+    id: number,
+  ): Promise<Record<string, string>[] | { error: { error: string } }> {
+    const now = Date.now();
+    const cached = reportCache.get(id);
+    if (cached && cached.expiresAt > now) {
+      return cached.rows;
+    }
+
+    const url = `${TRAC_BASE}/report/${id}?format=csv`;
+    const response = await fetch(url, { headers: this.headers() });
+
+    if (!response.ok) {
+      return {
+        error: { error: `Trac report ${id} fetch failed: ${response.status}` },
+      };
+    }
+
+    const csv = await response.text();
+    const rows = parseCsv(csv);
+    reportCache.set(id, {
+      expiresAt: now + REPORT_CACHE_TTL_MS,
+      rows,
+    });
+
+    return rows;
   }
 
   private async listComponents(): Promise<string> {
