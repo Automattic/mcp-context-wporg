@@ -124,6 +124,14 @@ assert.equal(
   true,
 );
 assert.equal(
+  authenticatedCalls.some((call) => call.url.includes("col=id")),
+  false,
+);
+assert.equal(
+  authenticatedCalls.some((call) => call.url.includes("col=summary")),
+  true,
+);
+assert.equal(
   authenticatedCalls.some((call) => call.url.includes("/ticket/1?format=csv")),
   true,
 );
