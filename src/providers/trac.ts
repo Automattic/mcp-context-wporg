@@ -73,6 +73,31 @@ export class TracProvider implements Provider {
         },
       },
       {
+        name: "get-report",
+        description:
+          "Get a paginated page of rows from a WordPress Core Trac report.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            id: {
+              type: "number",
+              description: "Trac report ID.",
+            },
+            limit: {
+              type: "number",
+              description: "Max rows to return (default 20, max 100).",
+              default: 20,
+            },
+            offset: {
+              type: "number",
+              description: "Zero-based row offset for pagination.",
+              default: 0,
+            },
+          },
+          required: ["id"],
+        },
+      },
+      {
         name: "list-components",
         description:
           "List all Trac components (useful for discovery — shows which areas of WordPress Core exist).",
@@ -95,6 +120,8 @@ export class TracProvider implements Provider {
         return this.getTicket(params);
       case "get-timeline":
         return this.getTimeline(params);
+      case "get-report":
+        return this.getReport(params);
       case "list-components":
         return this.listComponents();
       default:
@@ -230,6 +257,36 @@ export class TracProvider implements Provider {
     });
   }
 
+  private async getReport(params: Record<string, unknown>): Promise<string> {
+    const id = clampNumber(params.id, 0, 1, Number.MAX_SAFE_INTEGER);
+    if (!id) return JSON.stringify({ error: "Report ID is required." });
+
+    const limit = clampNumber(params.limit, 20, 1, 100);
+    const offset = clampNumber(params.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+
+    const url = `${TRAC_BASE}/report/${id}?format=csv`;
+    const response = await fetch(url, { headers: this.headers() });
+
+    if (!response.ok) {
+      return JSON.stringify({
+        error: `Trac report ${id} fetch failed: ${response.status}`,
+      });
+    }
+
+    const csv = await response.text();
+    const rows = parseCsv(csv);
+    const page = rows.slice(offset, offset + limit);
+
+    return JSON.stringify({
+      report: id,
+      total: rows.length,
+      count: page.length,
+      offset,
+      limit,
+      tickets: page.map(normalizeReportTicket),
+    });
+  }
+
   private async listComponents(): Promise<string> {
     // Trac doesn't have a clean API for component listing.
     // We query a minimal set to extract unique components.
@@ -258,15 +315,50 @@ export class TracProvider implements Provider {
 
 // --- CSV/RSS parsing helpers ---
 
-function parseCsv(csv: string): Record<string, string>[] {
-  const lines = csv.split("\n").filter((l) => l.trim());
-  if (lines.length < 2) return [];
+function clampNumber(
+  value: unknown,
+  defaultValue: number,
+  min: number,
+  max: number,
+): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(parsed)) return defaultValue;
 
-  const headers = parseCsvLine(lines[0]);
+  return Math.min(Math.max(Math.floor(parsed), min), max);
+}
+
+function normalizeReportTicket(row: Record<string, string>) {
+  const id = row.ticket || row.id || "";
+
+  return {
+    id: Number(id) || id,
+    summary: row.summary || "",
+    status: row._status || row.status || "",
+    component: row.component || "",
+    type: row.type || "",
+    priority: row.priority || "",
+    severity: row.severity || "",
+    version: row._version || row.version || "",
+    owner: row.owner || "",
+    reporter: row._reporter || row.reporter || "",
+    created: row._created || row.time || "",
+    modified: row.modified || row.changetime || "",
+    description: row._description || row.description || "",
+    url: id ? `${TRAC_BASE}/ticket/${id}` : "",
+  };
+}
+
+function parseCsv(csv: string): Record<string, string>[] {
+  const records = parseCsvRecords(csv).filter((record) =>
+    record.some((value) => value.trim()),
+  );
+  if (records.length < 2) return [];
+
+  const headers = records[0];
   const results: Record<string, string>[] = [];
 
-  for (let i = 1; i < lines.length; i++) {
-    const values = parseCsvLine(lines[i]);
+  for (let i = 1; i < records.length; i++) {
+    const values = records[i];
     const row: Record<string, string> = {};
     headers.forEach((h, idx) => {
       row[h] = values[idx] || "";
@@ -277,15 +369,16 @@ function parseCsv(csv: string): Record<string, string>[] {
   return results;
 }
 
-function parseCsvLine(line: string): string[] {
-  const values: string[] = [];
+function parseCsvRecords(csv: string): string[][] {
+  const records: string[][] = [];
+  let values: string[] = [];
   let current = "";
   let inQuotes = false;
 
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i];
+  for (let i = 0; i < csv.length; i++) {
+    const char = csv[i];
     if (inQuotes) {
-      if (char === '"' && line[i + 1] === '"') {
+      if (char === '"' && csv[i + 1] === '"') {
         current += '"';
         i++;
       } else if (char === '"') {
@@ -299,13 +392,24 @@ function parseCsvLine(line: string): string[] {
       } else if (char === ",") {
         values.push(current.trim());
         current = "";
+      } else if (char === "\n" || char === "\r") {
+        if (char === "\r" && csv[i + 1] === "\n") {
+          i++;
+        }
+        values.push(current.trim());
+        records.push(values);
+        values = [];
+        current = "";
       } else {
         current += char;
       }
     }
   }
+
   values.push(current.trim());
-  return values;
+  records.push(values);
+
+  return records;
 }
 
 function parseRssComments(
