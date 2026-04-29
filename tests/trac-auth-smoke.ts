@@ -11,6 +11,8 @@ const csv = [
   "1,First ticket,new,General,defect,normal,,reporter,2026-01-01,2026-01-02",
 ].join("\n");
 
+const sparseSearchCsv = ["ticket", "1"].join("\n");
+
 const componentCsv = ["component", "General"].join("\n");
 
 const rss = `<?xml version="1.0"?>
@@ -66,6 +68,31 @@ async function searchTickets() {
     return JSON.parse(
       await new TracProvider().execute("search-tickets", { query: "auth" }),
     );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+async function searchTicketsWithSparseQuery() {
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+
+  globalThis.fetch = async (input: RequestInfo | URL) => {
+    const url = String(input);
+    calls.push(url);
+
+    if (url.includes("/ticket/1?format=csv")) {
+      return new Response(csv, { status: 200 });
+    }
+
+    return new Response(sparseSearchCsv, { status: 200 });
+  };
+
+  try {
+    const result = JSON.parse(
+      await new TracProvider().execute("search-tickets", { query: "auth" }),
+    );
+    return { result, calls };
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -160,6 +187,14 @@ assert.equal(searchResult.tickets[0].modified, "2026-01-02");
 assert.equal(
   searchResult.tickets[0].url,
   "https://core.trac.wordpress.org/ticket/1",
+);
+
+const sparseResult = await searchTicketsWithSparseQuery();
+assert.equal(sparseResult.result.count, 1);
+assert.equal(sparseResult.result.tickets[0].summary, "First ticket");
+assert.equal(
+  sparseResult.calls.some((url) => url.includes("/ticket/1?format=csv")),
+  true,
 );
 
 console.log("Trac auth smoke passed");

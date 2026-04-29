@@ -180,10 +180,21 @@ export class TracProvider implements Provider {
 
     const csv = await response.text();
     const tickets = parseCsv(csv);
+    const normalizedTickets = await Promise.all(
+      tickets.map(async (ticket) => {
+        const normalized = normalizeTracQueryTicket(ticket);
+        if (normalized.summary || !normalized.id) {
+          return normalized;
+        }
+
+        const detailed = await this.fetchTicketRow(normalized.id);
+        return detailed ? normalizeTracQueryTicket(detailed) : normalized;
+      }),
+    );
 
     return JSON.stringify({
       count: tickets.length,
-      tickets: tickets.map(normalizeTracQueryTicket),
+      tickets: normalizedTickets,
     });
   }
 
@@ -191,18 +202,7 @@ export class TracProvider implements Provider {
     const id = params.id as number;
     if (!id) return JSON.stringify({ error: "Ticket ID is required." });
 
-    const url = `${TRAC_BASE}/ticket/${id}?format=csv`;
-    const response = await fetch(url, { headers: this.headers() });
-
-    if (!response.ok) {
-      return JSON.stringify({
-        error: `Ticket ${id} not found: ${response.status}`,
-      });
-    }
-
-    const csv = await response.text();
-    const rows = parseCsv(csv);
-    const ticket = rows[0];
+    const ticket = await this.fetchTicketRow(id);
 
     if (!ticket) {
       return JSON.stringify({ error: `Ticket ${id} not found.` });
@@ -227,6 +227,21 @@ export class TracProvider implements Provider {
       url: `${TRAC_BASE}/ticket/${id}`,
       comments,
     });
+  }
+
+  private async fetchTicketRow(
+    id: string | number,
+  ): Promise<Record<string, string> | null> {
+    const url = `${TRAC_BASE}/ticket/${id}?format=csv`;
+    const response = await fetch(url, { headers: this.headers() });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const csv = await response.text();
+    const rows = parseCsv(csv);
+    return rows[0] || null;
   }
 
   private async getTimeline(params: Record<string, unknown>): Promise<string> {
