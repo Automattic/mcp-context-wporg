@@ -76,7 +76,9 @@ function csvField(value: string) {
 }
 
 async function withFetch(
-  response: Response,
+  response:
+    | Response
+    | ((input: RequestInfo | URL, callNumber: number) => Response),
   callback: (provider: TracProvider, calls: string[]) => Promise<void>,
 ) {
   const originalFetch = globalThis.fetch;
@@ -84,6 +86,10 @@ async function withFetch(
 
   globalThis.fetch = async (input: RequestInfo | URL) => {
     calls.push(String(input));
+    if (typeof response === "function") {
+      return response(input, calls.length).clone();
+    }
+
     return response.clone();
   };
 
@@ -143,28 +149,81 @@ await withFetch(
   },
 );
 
-await withFetch(new Response(reportCsv, { status: 200 }), async (trac) => {
-  const secondPage = JSON.parse(
-    await trac.execute("get-report", { id: 43, offset: 5, limit: 5 }),
-  );
+await withFetch(
+  new Response(reportCsv, { status: 200 }),
+  async (trac, calls) => {
+    const firstPage = JSON.parse(
+      await trac.execute("get-report", { id: 44, offset: 0, limit: 5 }),
+    );
+    const secondPage = JSON.parse(
+      await trac.execute("get-report", { id: 44, offset: 5, limit: 5 }),
+    );
 
-  assert.equal(secondPage.report, 43);
-  assert.equal(secondPage.total, 10);
-  assert.equal(secondPage.count, 5);
-  assert.equal(secondPage.offset, 5);
-  assert.equal(secondPage.limit, 5);
-  assert.deepEqual(
-    secondPage.tickets.map((ticket: { id: number }) => ticket.id),
-    [60003, 60004, 60005, 60006, 60007],
+    assert.equal(calls.length, 1);
+    assert.equal(
+      calls[0],
+      "https://core.trac.wordpress.org/report/44?format=csv",
+    );
+    assert.equal(firstPage.report, 44);
+    assert.equal(firstPage.total, 10);
+    assert.equal(firstPage.count, 5);
+    assert.equal(firstPage.offset, 0);
+    assert.equal(firstPage.limit, 5);
+    assert.equal(secondPage.report, 44);
+    assert.equal(secondPage.total, 10);
+    assert.equal(secondPage.count, 5);
+    assert.equal(secondPage.offset, 5);
+    assert.equal(secondPage.limit, 5);
+    assert.deepEqual(
+      secondPage.tickets.map((ticket: { id: number }) => ticket.id),
+      [60003, 60004, 60005, 60006, 60007],
+    );
+  },
+);
+
+await withFetch(
+  new Response(reportCsv, { status: 200 }),
+  async (trac, calls) => {
+    await trac.execute("get-report", { id: 45, offset: 0, limit: 1 });
+    await trac.execute("get-report", { id: 46, offset: 0, limit: 1 });
+
+    assert.deepEqual(calls, [
+      "https://core.trac.wordpress.org/report/45?format=csv",
+      "https://core.trac.wordpress.org/report/46?format=csv",
+    ]);
+  },
+);
+
+const originalNow = Date.now;
+let now = 1_000_000;
+Date.now = () => now;
+
+try {
+  await withFetch(
+    new Response(reportCsv, { status: 200 }),
+    async (trac, calls) => {
+      await trac.execute("get-report", { id: 47, offset: 0, limit: 1 });
+      now += 5 * 60 * 1000 - 1;
+      await trac.execute("get-report", { id: 47, offset: 1, limit: 1 });
+      now += 1;
+      await trac.execute("get-report", { id: 47, offset: 2, limit: 1 });
+
+      assert.deepEqual(calls, [
+        "https://core.trac.wordpress.org/report/47?format=csv",
+        "https://core.trac.wordpress.org/report/47?format=csv",
+      ]);
+    },
   );
-});
+} finally {
+  Date.now = originalNow;
+}
 
 await withFetch(new Response("nope", { status: 503 }), async (trac) => {
   const result = JSON.parse(
-    await trac.execute("get-report", { id: 43, offset: 0, limit: 5 }),
+    await trac.execute("get-report", { id: 99, offset: 0, limit: 5 }),
   );
 
-  assert.deepEqual(result, { error: "Trac report 43 fetch failed: 503" });
+  assert.deepEqual(result, { error: "Trac report 99 fetch failed: 503" });
 });
 
 console.log("Trac report smoke passed");
