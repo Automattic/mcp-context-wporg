@@ -7,8 +7,8 @@ type FetchCall = {
 };
 
 const csv = [
-  "ticket,summary,status,component,type,priority,owner,reporter,time,changetime",
-  "1,First ticket,new,General,defect,normal,,reporter,2026-01-01,2026-01-02",
+  "ticket,summary,status,component,type,priority,severity,version,owner,reporter,time,changetime,description",
+  "1,First ticket,new,General,defect,normal,minor,6.9,,reporter,2026-01-01,2026-01-02,Ticket details",
 ].join("\n");
 
 const sparseSearchCsv = ["ticket", "1"].join("\n");
@@ -181,9 +181,12 @@ assert.equal(searchResult.tickets[0].id, 1);
 assert.equal(searchResult.tickets[0].summary, "First ticket");
 assert.equal(searchResult.tickets[0].status, "new");
 assert.equal(searchResult.tickets[0].component, "General");
+assert.equal(searchResult.tickets[0].severity, "minor");
+assert.equal(searchResult.tickets[0].version, "6.9");
 assert.equal(searchResult.tickets[0].reporter, "reporter");
 assert.equal(searchResult.tickets[0].created, "2026-01-01");
 assert.equal(searchResult.tickets[0].modified, "2026-01-02");
+assert.equal(searchResult.tickets[0].description, "Ticket details");
 assert.equal(
   searchResult.tickets[0].url,
   "https://core.trac.wordpress.org/ticket/1",
