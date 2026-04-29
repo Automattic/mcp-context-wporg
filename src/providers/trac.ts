@@ -166,7 +166,7 @@ export class TracProvider implements Provider {
     queryParts.push(`max=${limit}`);
     queryParts.push("format=csv");
     queryParts.push(
-      "col=id&col=summary&col=status&col=component&col=type&col=priority&col=owner&col=reporter&col=time&col=changetime",
+      "col=summary&col=status&col=component&col=type&col=priority&col=owner&col=reporter&col=time&col=changetime",
     );
 
     const url = `${TRAC_BASE}/query?${queryParts.join("&")}`;
