@@ -8,6 +8,22 @@ const queryCsv = [
   "3,Third ticket,closed,worksforme,Media,defect,normal,,reporter,2026-01-05,2026-01-06",
 ].join("\n");
 
+const missingTimestampQueryCsv = [
+  "ticket,summary,status,resolution,component,type,priority,owner,reporter,time,changetime",
+  "4,Timestamp-light ticket,new,,Query,defect,normal,,reporter,,",
+].join("\n");
+
+const ticketDetailCsv = [
+  "ticket,summary,status,resolution,component,type,priority,owner,reporter,time,changetime,description",
+  "4,Timestamp-light ticket,new,,Query,defect,normal,,reporter,,,Hydrated details",
+].join("\n");
+
+const timestampFallbackRss = `<?xml version="1.0"?>
+<rss><channel>
+<item><title>comment:1</title><link>https://core.trac.wordpress.org/ticket/4#comment:1</link><pubDate>Sun, 01 Feb 2026 00:00:00 +0000</pubDate><description><![CDATA[First history entry.]]></description><dc:creator>reporter</dc:creator></item>
+<item><title>comment:2</title><link>https://core.trac.wordpress.org/ticket/4#comment:2</link><pubDate>Tue, 03 Feb 2026 00:00:00 +0000</pubDate><description><![CDATA[Latest history entry.]]></description><dc:creator>maintainer</dc:creator></item>
+</channel></rss>`;
+
 const matchingRss = `<?xml version="1.0"?>
 <rss><channel>
 <item><title>comment:1</title><link>https://core.trac.wordpress.org/ticket/1#comment:1</link><pubDate>Wed, 29 Apr 2026 00:00:00 +0000</pubDate><description><![CDATA[Thanks for the report. I could not reproduce this against trunk; please reopen with steps.]]></description><dc:creator>maintainer</dc:creator></item>
@@ -43,6 +59,18 @@ async function withFetch(
 
     if (url.includes("/ticket/3?format=rss")) {
       return new Response(lateMatchingRss, { status: 200 });
+    }
+
+    if (url.includes("/ticket/4?format=csv")) {
+      return new Response(ticketDetailCsv, { status: 200 });
+    }
+
+    if (url.includes("/ticket/4?format=rss")) {
+      return new Response(timestampFallbackRss, { status: 200 });
+    }
+
+    if (url.includes("summary=~missing-date")) {
+      return new Response(missingTimestampQueryCsv, { status: 200 });
     }
 
     return new Response(queryCsv, { status: 200 });
@@ -122,6 +150,31 @@ await withFetch(async (trac, calls) => {
   assert.equal(calls[0].includes("version=6.8"), true);
   assert.equal(calls[0].includes("modified=2026-01-01.."), true);
   assert.equal(calls[0].includes("changetime=%3E%3D2026-01-01"), false);
+});
+
+await withFetch(async (trac, calls) => {
+  const result = JSON.parse(
+    await trac.execute("search-tickets", {
+      query: "missing-date",
+      status: "!closed",
+      limit: 1,
+    }),
+  );
+
+  assert.equal(result.count, 1);
+  assert.equal(result.tickets[0].id, 4);
+  assert.equal(result.tickets[0].created, "Sun, 01 Feb 2026 00:00:00 +0000");
+  assert.equal(result.tickets[0].modified, "Tue, 03 Feb 2026 00:00:00 +0000");
+  assert.equal(result.tickets[0].description, "Hydrated details");
+  assert.equal("comments" in result.tickets[0], false);
+  assert.equal(
+    calls.some((url) => url.includes("/ticket/4?format=csv")),
+    true,
+  );
+  assert.equal(
+    calls.some((url) => url.includes("/ticket/4?format=rss")),
+    true,
+  );
 });
 
 await withFetch(async (trac, calls) => {

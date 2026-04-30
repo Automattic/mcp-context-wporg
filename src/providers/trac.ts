@@ -325,19 +325,25 @@ export class TracProvider implements Provider {
     for (const ticket of tickets.slice(0, queryLimit)) {
       scanned++;
       const normalized = normalizeTracQueryTicket(ticket);
-      const detailed =
-        normalized.summary || !normalized.id
+      let detailed =
+        !normalized.id || !shouldHydrateQueryTicket(normalized)
           ? normalized
           : normalizeTracQueryTicket(
               (await this.fetchTicketRow(normalized.id)) || ticket,
             );
+
+      let comments: TracComment[] | null = null;
+      if (detailed.id && (!detailed.created || !detailed.modified)) {
+        comments = await this.fetchTicketComments(detailed.id);
+        detailed = addCommentTimestamps(detailed, comments);
+      }
 
       if (!includeComments || !detailed.id) {
         hydratedTickets.push(detailed);
         continue;
       }
 
-      const comments = await this.fetchTicketComments(detailed.id);
+      comments = comments || (await this.fetchTicketComments(detailed.id));
       const historyMatch = historyQuery
         ? findMatchingHistoryComment(comments, historyQuery)
         : null;
@@ -626,6 +632,26 @@ function normalizeTracQueryTicket(row: Record<string, string>) {
 
 function normalizeTracTimestamp(value: string | undefined): string {
   return (value || "").trim();
+}
+
+function shouldHydrateQueryTicket(
+  ticket: ReturnType<typeof normalizeTracQueryTicket>,
+): boolean {
+  return !ticket.summary || !ticket.created || !ticket.modified;
+}
+
+function addCommentTimestamps(
+  ticket: ReturnType<typeof normalizeTracQueryTicket>,
+  comments: TracComment[],
+) {
+  const datedComments = comments.filter((comment) => comment.date);
+  if (!datedComments.length) return ticket;
+
+  return {
+    ...ticket,
+    created: ticket.created || datedComments[0].date,
+    modified: ticket.modified || datedComments[datedComments.length - 1].date,
+  };
 }
 
 function findMatchingHistoryComment(comments: TracComment[], query: string) {
