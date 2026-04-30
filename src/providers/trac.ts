@@ -2,6 +2,8 @@ import type { Provider, SourceCapabilityMetadata, ToolDef } from "../types.js";
 
 const TRAC_BASE = "https://core.trac.wordpress.org";
 const REPORT_CACHE_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_HISTORY_SCAN_LIMIT = 50;
+const MAX_HISTORY_SCAN_LIMIT = 200;
 
 type ReportCacheEntry = {
   expiresAt: number;
@@ -36,7 +38,8 @@ export class TracProvider implements Provider {
           properties: {
             query: {
               type: "string",
-              description: "Search keywords.",
+              description:
+                "Search keywords matched against Trac ticket summaries. This is not a full body/comment search; use history_query for ticket history evidence.",
             },
             component: {
               type: "string",
@@ -86,7 +89,7 @@ export class TracProvider implements Provider {
             modified_since: {
               type: "string",
               description:
-                "Only include tickets modified on or after this date.",
+                "Only include tickets whose last modified timestamp is on or after this date. Uses Trac's modified=<date>.. range syntax.",
             },
             include_comments: {
               type: "boolean",
@@ -97,7 +100,18 @@ export class TracProvider implements Provider {
             history_query: {
               type: "string",
               description:
-                "Filter hydrated comments/history by arbitrary text and return matching evidence.",
+                "Search hydrated ticket comments/history for arbitrary text. Scans up to scan_limit tickets from the summary query, then returns matching evidence.",
+            },
+            scan_limit: {
+              type: "number",
+              description:
+                "Maximum query-result tickets to hydrate while evaluating history_query (default 50, max 200). Independent of returned result limit.",
+              default: DEFAULT_HISTORY_SCAN_LIMIT,
+            },
+            page_size: {
+              type: "number",
+              description:
+                "Compatibility alias for scan_limit when using history_query. The scan is still bounded and single-query based.",
             },
             limit: {
               type: "number",
@@ -260,6 +274,15 @@ export class TracProvider implements Provider {
     );
     const historyQuery = (params.history_query as string) || "";
     const limit = Math.min((params.limit as number) || 20, 50);
+    const scanLimit = historyQuery
+      ? clampNumber(
+          params.scan_limit ?? params.page_size,
+          DEFAULT_HISTORY_SCAN_LIMIT,
+          1,
+          MAX_HISTORY_SCAN_LIMIT,
+        )
+      : limit;
+    const queryLimit = historyQuery ? Math.max(limit, scanLimit) : limit;
 
     const queryParts: string[] = [];
     if (status) queryParts.push(`status=${status}`);
@@ -275,11 +298,11 @@ export class TracProvider implements Provider {
     addQueryFilter(queryParts, "version", params.version);
     if (params.modified_since) {
       queryParts.push(
-        `changetime=${encodeURIComponent(`>=${String(params.modified_since)}`)}`,
+        `modified=${encodeURIComponent(`${String(params.modified_since)}..`)}`,
       );
     }
     if (query) queryParts.push(`summary=~${encodeURIComponent(query)}`);
-    queryParts.push(`max=${limit}`);
+    queryParts.push(`max=${queryLimit}`);
     queryParts.push("format=csv");
     queryParts.push(
       "col=summary&col=status&col=resolution&col=component&col=type&col=priority&col=owner&col=reporter&col=time&col=changetime",
@@ -296,52 +319,89 @@ export class TracProvider implements Provider {
 
     const csv = await response.text();
     const tickets = parseCsv(csv);
-    const hydratedTickets = await Promise.all(
-      tickets.map(async (ticket) => {
-        const normalized = normalizeTracQueryTicket(ticket);
-        const detailed =
-          normalized.summary || !normalized.id
-            ? normalized
-            : normalizeTracQueryTicket(
-                (await this.fetchTicketRow(normalized.id)) || ticket,
-              );
+    const hydratedTickets = [];
+    let scanned = 0;
 
-        if (!includeComments || !detailed.id) {
-          return detailed;
-        }
+    for (const ticket of tickets.slice(0, queryLimit)) {
+      scanned++;
+      const normalized = normalizeTracQueryTicket(ticket);
+      let detailed =
+        !normalized.id || !shouldHydrateQueryTicket(normalized)
+          ? normalized
+          : normalizeTracQueryTicket(
+              (await this.fetchTicketRow(normalized.id)) || ticket,
+            );
 
-        const comments = await this.fetchTicketComments(detailed.id);
-        const historyMatch = historyQuery
-          ? findMatchingHistoryComment(comments, historyQuery)
-          : null;
+      let comments: TracComment[] | null = null;
+      if (detailed.id && (!detailed.created || !detailed.modified)) {
+        comments = await this.fetchTicketComments(detailed.id);
+        detailed = addCommentTimestamps(detailed, comments);
+      }
 
-        return {
-          ...detailed,
-          comments,
-          ...(historyMatch
-            ? {
-                matched_history: {
-                  query: historyQuery,
-                  excerpt: excerptAroundQuery(
-                    historyMatch.comment.text,
-                    historyQuery,
-                  ),
-                  author: historyMatch.comment.author,
-                  date: historyMatch.comment.date,
-                },
-              }
-            : {}),
-        };
-      }),
-    );
+      if (!includeComments || !detailed.id) {
+        hydratedTickets.push(detailed);
+        continue;
+      }
+
+      comments = comments || (await this.fetchTicketComments(detailed.id));
+      const historyMatch = historyQuery
+        ? findMatchingHistoryComment(comments, historyQuery)
+        : null;
+
+      const hydratedTicket = {
+        ...detailed,
+        comments,
+        ...(historyMatch
+          ? {
+              matched_history: {
+                query: historyQuery,
+                excerpt: excerptAroundQuery(
+                  historyMatch.comment.text,
+                  historyQuery,
+                ),
+                author: historyMatch.comment.author,
+                date: historyMatch.comment.date,
+              },
+            }
+          : {}),
+      };
+      hydratedTickets.push(hydratedTicket);
+
+      if (
+        historyQuery &&
+        hydratedTickets.filter((item) => "matched_history" in item).length >=
+          limit
+      ) {
+        break;
+      }
+    }
 
     const normalizedTickets = historyQuery
       ? hydratedTickets.filter((ticket) => "matched_history" in ticket)
       : hydratedTickets;
+    const returnedTickets = historyQuery
+      ? normalizedTickets.slice(0, limit)
+      : normalizedTickets;
 
     return JSON.stringify({
-      count: normalizedTickets.length,
-      tickets: normalizedTickets,
+      count: returnedTickets.length,
+      tickets: returnedTickets,
+      search_mode: historyQuery
+        ? "summary_query_with_bounded_history_scan"
+        : "summary_query",
+      ...(historyQuery
+        ? {
+            history_search: {
+              query: historyQuery,
+              scanned,
+              scan_limit: queryLimit,
+              matched: normalizedTickets.length,
+              returned: returnedTickets.length,
+              bounded: true,
+              exhausted: scanned >= Math.min(tickets.length, queryLimit),
+            },
+          }
+        : {}),
     });
   }
 
@@ -359,8 +419,8 @@ export class TracProvider implements Provider {
     const comments = await this.fetchTicketComments(id);
 
     return JSON.stringify({
+      ...normalizeTracQueryTicket(ticket),
       id,
-      ...ticket,
       url: `${TRAC_BASE}/ticket/${id}`,
       comments,
     });
@@ -541,8 +601,8 @@ function normalizeReportTicket(row: Record<string, string>) {
     version: row._version || row.version || "",
     owner: row.owner || "",
     reporter: row._reporter || row.reporter || "",
-    created: row._created || row.time || "",
-    modified: row.modified || row.changetime || "",
+    created: normalizeTracTimestamp(row._created || row.created || row.time),
+    modified: normalizeTracTimestamp(row.modified || row.changetime),
     description: row._description || row.description || "",
     url: id ? `${TRAC_BASE}/ticket/${id}` : "",
   };
@@ -563,10 +623,34 @@ function normalizeTracQueryTicket(row: Record<string, string>) {
     version: row.version || row._version || "",
     owner: row.owner || "",
     reporter: row.reporter || row._reporter || "",
-    created: row.time || row._created || "",
-    modified: row.changetime || row.modified || "",
+    created: normalizeTracTimestamp(row.created || row.time || row._created),
+    modified: normalizeTracTimestamp(row.modified || row.changetime),
     description: row.description || row._description || "",
     url: id ? `${TRAC_BASE}/ticket/${id}` : "",
+  };
+}
+
+function normalizeTracTimestamp(value: string | undefined): string {
+  return (value || "").trim();
+}
+
+function shouldHydrateQueryTicket(
+  ticket: ReturnType<typeof normalizeTracQueryTicket>,
+): boolean {
+  return !ticket.summary || !ticket.created || !ticket.modified;
+}
+
+function addCommentTimestamps(
+  ticket: ReturnType<typeof normalizeTracQueryTicket>,
+  comments: TracComment[],
+) {
+  const datedComments = comments.filter((comment) => comment.date);
+  if (!datedComments.length) return ticket;
+
+  return {
+    ...ticket,
+    created: ticket.created || datedComments[0].date,
+    modified: ticket.modified || datedComments[datedComments.length - 1].date,
   };
 }
 
