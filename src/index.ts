@@ -42,9 +42,7 @@ server.tool(
   "Load a WordPress.org context provider and return its available tools.",
   {
     provider: z
-      .enum(
-        [...providers.keys()] as [string, ...string[]],
-      )
+      .enum([...providers.keys()] as [string, ...string[]])
       .describe("Provider to load."),
   },
   async ({ provider: providerName }) => {
@@ -66,6 +64,8 @@ server.tool(
     const tools = provider.tools();
     loadedProviders.set(providerName, tools);
 
+    const sourceCapabilities = provider.capabilities?.();
+
     return {
       content: [
         {
@@ -78,6 +78,12 @@ server.tool(
               description: t.description,
               inputSchema: t.inputSchema,
             })),
+            ...(sourceCapabilities
+              ? {
+                  capabilities: sourceCapabilities.capabilities,
+                  fields: sourceCapabilities.fields,
+                }
+              : {}),
           }),
         },
       ],
@@ -106,7 +112,9 @@ server.tool(
         content: [
           {
             type: "text" as const,
-            text: JSON.stringify({ error: `Unknown provider: ${providerName}` }),
+            text: JSON.stringify({
+              error: `Unknown provider: ${providerName}`,
+            }),
           },
         ],
       };

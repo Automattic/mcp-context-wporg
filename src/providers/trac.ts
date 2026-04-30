@@ -1,4 +1,4 @@
-import type { Provider, ToolDef } from "../types.js";
+import type { Provider, SourceCapabilityMetadata, ToolDef } from "../types.js";
 
 const TRAC_BASE = "https://core.trac.wordpress.org";
 const REPORT_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -16,6 +16,15 @@ export class TracProvider implements Provider {
 
   tools(): ToolDef[] {
     return [
+      {
+        name: "describe-capabilities",
+        description:
+          "Describe this provider's generic search, list, fetch, and field capabilities.",
+        inputSchema: {
+          type: "object",
+          properties: {},
+        },
+      },
       {
         name: "search-tickets",
         description:
@@ -117,11 +126,48 @@ export class TracProvider implements Provider {
     ];
   }
 
+  capabilities(): SourceCapabilityMetadata {
+    return {
+      provider: this.name,
+      capabilities: {
+        search: {
+          tool: "search-tickets",
+          query_param: "query",
+          limit_param: "limit",
+        },
+        list: {
+          tool: "get-report",
+          pagination: "offset_limit",
+          limit_param: "limit",
+          offset_param: "offset",
+          item_path: "tickets",
+          total_path: "total",
+        },
+        fetch: {
+          tool: "get-ticket",
+          id_param: "id",
+        },
+      },
+      fields: {
+        id: "id",
+        title: "summary",
+        body: "description",
+        status: "status",
+        component: "component",
+        owner: "owner",
+        created: "created",
+        modified: "modified",
+      },
+    };
+  }
+
   async execute(
     tool: string,
     params: Record<string, unknown>,
   ): Promise<string> {
     switch (tool) {
+      case "describe-capabilities":
+        return JSON.stringify(this.capabilities());
       case "search-tickets":
         return this.searchTickets(params);
       case "get-ticket":

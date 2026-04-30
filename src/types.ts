@@ -11,6 +11,16 @@ export interface ToolDef {
   };
 }
 
+export interface SourceCapabilityMetadata {
+  provider: string;
+  capabilities: {
+    search?: Record<string, unknown>;
+    list?: Record<string, unknown>;
+    fetch?: Record<string, unknown>;
+  };
+  fields: Record<string, string>;
+}
+
 /**
  * Provider interface — each data source (Trac, GitHub, Make, etc.) implements this.
  */
@@ -23,6 +33,9 @@ export interface Provider {
 
   /** Tools available after loading this provider. */
   tools(): ToolDef[];
+
+  /** Optional source capability metadata for generic consumers. */
+  capabilities?(): SourceCapabilityMetadata;
 
   /** Execute a tool by name with the given params. */
   execute(tool: string, params: Record<string, unknown>): Promise<string>;
