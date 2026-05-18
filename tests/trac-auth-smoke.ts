@@ -22,10 +22,12 @@ async function collectCalls(env: Record<string, string | undefined>) {
   const originalFetch = globalThis.fetch;
   const previousCookie = process.env.WPORG_TRAC_COOKIE;
   const previousUserAgent = process.env.WPORG_TRAC_USER_AGENT;
+  const previousHeaders = process.env.WPORG_TRAC_HEADERS_B64_JSON;
   const calls: FetchCall[] = [];
 
   setEnv("WPORG_TRAC_COOKIE", env.WPORG_TRAC_COOKIE);
   setEnv("WPORG_TRAC_USER_AGENT", env.WPORG_TRAC_USER_AGENT);
+  setEnv("WPORG_TRAC_HEADERS_B64_JSON", env.WPORG_TRAC_HEADERS_B64_JSON);
 
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -55,6 +57,7 @@ async function collectCalls(env: Record<string, string | undefined>) {
     globalThis.fetch = originalFetch;
     setEnv("WPORG_TRAC_COOKIE", previousCookie);
     setEnv("WPORG_TRAC_USER_AGENT", previousUserAgent);
+    setEnv("WPORG_TRAC_HEADERS_B64_JSON", previousHeaders);
   }
 
   return calls;
@@ -98,6 +101,25 @@ async function searchTicketsWithSparseQuery() {
   }
 }
 
+async function validateAuth(status: number) {
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+
+  globalThis.fetch = async (input: RequestInfo | URL) => {
+    calls.push(String(input));
+    return new Response(status === 200 ? csv : "Forbidden", { status });
+  };
+
+  try {
+    const result = JSON.parse(
+      await new TracProvider().execute("validate-auth", {}),
+    );
+    return { result, calls };
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 function setEnv(name: string, value: string | undefined) {
   if (value === undefined) {
     delete process.env[name];
@@ -105,6 +127,10 @@ function setEnv(name: string, value: string | undefined) {
   }
 
   process.env[name] = value;
+}
+
+function encodedHeaders(headers: Record<string, unknown>) {
+  return Buffer.from(JSON.stringify(headers), "utf8").toString("base64");
 }
 
 const unauthenticatedCalls = await collectCalls({
@@ -127,6 +153,15 @@ assert.equal(
 const authenticatedCalls = await collectCalls({
   WPORG_TRAC_COOKIE: "wordpress_logged_in=abc; wporg_logged_in=def",
   WPORG_TRAC_USER_AGENT: "wporg-context-smoke/1.0",
+  WPORG_TRAC_HEADERS_B64_JSON: encodedHeaders({
+    accept: "text/html",
+    "accept-language": "en-US,en;q=0.9",
+    "sec-fetch-mode": "navigate",
+    cookie: "ignored=1",
+    "user-agent": "ignored-agent",
+    host: "ignored.example",
+    "1-bad-but-http-valid": "kept",
+  }),
 });
 
 assert.equal(authenticatedCalls.length, 5);
@@ -141,6 +176,26 @@ assert.equal(
     (call) =>
       call.headers.cookie === "wordpress_logged_in=abc; wporg_logged_in=def",
   ),
+  true,
+);
+assert.equal(
+  authenticatedCalls.every((call) => call.headers.accept === "text/html"),
+  true,
+);
+assert.equal(
+  authenticatedCalls.every(
+    (call) => call.headers["accept-language"] === "en-US,en;q=0.9",
+  ),
+  true,
+);
+assert.equal(
+  authenticatedCalls.every(
+    (call) => call.headers["sec-fetch-mode"] === "navigate",
+  ),
+  true,
+);
+assert.equal(
+  authenticatedCalls.every((call) => call.headers.host === undefined),
   true,
 );
 
@@ -199,5 +254,18 @@ assert.equal(
   sparseResult.calls.some((url) => url.includes("/ticket/1?format=csv")),
   true,
 );
+
+const validAuth = await validateAuth(200);
+assert.equal(validAuth.result.authenticated, true);
+assert.equal(validAuth.result.status, 200);
+assert.equal(
+  validAuth.calls[0],
+  "https://core.trac.wordpress.org/report/43?format=csv",
+);
+
+const rejectedAuth = await validateAuth(403);
+assert.equal(rejectedAuth.result.authenticated, false);
+assert.equal(rejectedAuth.result.status, 403);
+assert.equal(rejectedAuth.result.error, "Trac auth validation failed: 403");
 
 console.log("Trac auth smoke passed");

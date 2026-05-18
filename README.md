@@ -81,11 +81,12 @@ session.
 
 ## Environment Variables
 
-| Variable                | Description                                                                                              |
-| ----------------------- | -------------------------------------------------------------------------------------------------------- |
-| `GITHUB_TOKEN`          | GitHub personal access token (optional — increases rate limits for GitHub provider)                      |
-| `WPORG_TRAC_COOKIE`     | WordPress.org authentication cookie header value for Trac requests (optional, required for blocked Trac) |
-| `WPORG_TRAC_USER_AGENT` | Custom Trac request user agent (optional, defaults to `mcp-context-wporg`)                               |
+| Variable                      | Description                                                                                                                                                                                                            |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_TOKEN`                | GitHub personal access token (optional — increases rate limits for GitHub provider)                                                                                                                                    |
+| `WPORG_TRAC_COOKIE`           | WordPress.org authentication cookie header value for Trac requests (optional, required for blocked Trac)                                                                                                               |
+| `WPORG_TRAC_USER_AGENT`       | Custom Trac request user agent (optional, defaults to `mcp-context-wporg`)                                                                                                                                             |
+| `WPORG_TRAC_HEADERS_B64_JSON` | Base64-encoded JSON object of additional browser-compatible Trac headers. `Cookie`, `User-Agent`, `Host`, `Authorization`, and `Content-Length` are ignored here and should use dedicated auth fields where supported. |
 
 ## Development
 

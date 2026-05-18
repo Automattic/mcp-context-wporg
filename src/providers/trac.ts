@@ -4,6 +4,15 @@ const TRAC_BASE = "https://core.trac.wordpress.org";
 const REPORT_CACHE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_HISTORY_SCAN_LIMIT = 50;
 const MAX_HISTORY_SCAN_LIMIT = 200;
+const TRAC_AUTH_VALIDATION_REPORT = 43;
+const BLOCKED_EXTRA_HEADER_NAMES = new Set([
+  "authorization",
+  "connection",
+  "content-length",
+  "cookie",
+  "host",
+  "user-agent",
+]);
 
 type ReportCacheEntry = {
   expiresAt: number;
@@ -181,6 +190,15 @@ export class TracProvider implements Provider {
         },
       },
       {
+        name: "validate-auth",
+        description:
+          "Validate that the configured Trac request headers are accepted by protected Trac CSV endpoints.",
+        inputSchema: {
+          type: "object",
+          properties: {},
+        },
+      },
+      {
         name: "list-components",
         description:
           "List all Trac components (useful for discovery — shows which areas of WordPress Core exist).",
@@ -242,6 +260,8 @@ export class TracProvider implements Provider {
         return this.getTimeline(params);
       case "get-report":
         return this.getReport(params);
+      case "validate-auth":
+        return this.validateAuth();
       case "list-components":
         return this.listComponents();
       default:
@@ -254,12 +274,32 @@ export class TracProvider implements Provider {
       "User-Agent": process.env.WPORG_TRAC_USER_AGENT || "mcp-context-wporg",
     };
 
+    Object.assign(headers, parseExtraHeaders());
+
     const cookie = process.env.WPORG_TRAC_COOKIE?.trim();
     if (cookie) {
       headers.Cookie = cookie;
     }
 
     return headers;
+  }
+
+  private async validateAuth(): Promise<string> {
+    const url = `${TRAC_BASE}/report/${TRAC_AUTH_VALIDATION_REPORT}?format=csv`;
+    const response = await fetch(url, { headers: this.headers() });
+
+    return JSON.stringify({
+      authenticated: response.ok,
+      status: response.status,
+      endpoint: url,
+      has_cookie: Boolean(process.env.WPORG_TRAC_COOKIE?.trim()),
+      has_extra_headers: Object.keys(parseExtraHeaders()).length > 0,
+      ...(response.ok
+        ? {}
+        : {
+            error: `Trac auth validation failed: ${response.status}`,
+          }),
+    });
   }
 
   private async searchTickets(
@@ -575,6 +615,37 @@ function clampNumber(
   if (!Number.isFinite(parsed)) return defaultValue;
 
   return Math.min(Math.max(Math.floor(parsed), min), max);
+}
+
+function parseExtraHeaders(): Record<string, string> {
+  const encoded = process.env.WPORG_TRAC_HEADERS_B64_JSON?.trim();
+  if (!encoded) return {};
+
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
+  } catch {
+    return {};
+  }
+
+  if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) {
+    return {};
+  }
+
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(decoded)) {
+    const normalizedName = name.trim();
+    if (
+      !normalizedName ||
+      BLOCKED_EXTRA_HEADER_NAMES.has(normalizedName.toLowerCase())
+    ) {
+      continue;
+    }
+    if (value === null || value === undefined) continue;
+    headers[normalizedName] = String(value);
+  }
+
+  return headers;
 }
 
 function addQueryFilter(
