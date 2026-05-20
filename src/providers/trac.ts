@@ -5,6 +5,8 @@ const REPORT_CACHE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_HISTORY_SCAN_LIMIT = 50;
 const MAX_HISTORY_SCAN_LIMIT = 200;
 const TRAC_AUTH_VALIDATION_REPORT = 43;
+const REMOTE_FETCH_ENDPOINT_ENV = "WPORG_TRAC_FETCH_ENDPOINT";
+const REMOTE_FETCH_TOKEN_ENV = "WPORG_TRAC_FETCH_TOKEN";
 const BLOCKED_EXTRA_HEADER_NAMES = new Set([
   "authorization",
   "connection",
@@ -286,7 +288,7 @@ export class TracProvider implements Provider {
 
   private async validateAuth(): Promise<string> {
     const url = `${TRAC_BASE}/report/${TRAC_AUTH_VALIDATION_REPORT}?format=csv`;
-    const response = await fetch(url, { headers: this.headers() });
+    const response = await this.fetchTrac(url);
 
     return JSON.stringify({
       authenticated: response.ok,
@@ -294,6 +296,7 @@ export class TracProvider implements Provider {
       endpoint: url,
       has_cookie: Boolean(process.env.WPORG_TRAC_COOKIE?.trim()),
       has_extra_headers: Object.keys(parseExtraHeaders()).length > 0,
+      fetch_mode: getRemoteFetchEndpoint() ? "remote" : "direct",
       ...(response.ok
         ? {}
         : {
@@ -349,7 +352,7 @@ export class TracProvider implements Provider {
     );
 
     const url = `${TRAC_BASE}/query?${queryParts.join("&")}`;
-    const response = await fetch(url, { headers: this.headers() });
+    const response = await this.fetchTrac(url);
 
     if (!response.ok) {
       return JSON.stringify({
@@ -470,7 +473,7 @@ export class TracProvider implements Provider {
     id: string | number,
   ): Promise<Record<string, string> | null> {
     const url = `${TRAC_BASE}/ticket/${id}?format=csv`;
-    const response = await fetch(url, { headers: this.headers() });
+    const response = await this.fetchTrac(url);
 
     if (!response.ok) {
       return null;
@@ -486,7 +489,7 @@ export class TracProvider implements Provider {
   ): Promise<TracComment[]> {
     try {
       const rssUrl = `${TRAC_BASE}/ticket/${id}?format=rss`;
-      const rssResponse = await fetch(rssUrl, { headers: this.headers() });
+      const rssResponse = await this.fetchTrac(rssUrl);
       if (rssResponse.ok) {
         const rssText = await rssResponse.text();
         return parseRssComments(rssText);
@@ -507,7 +510,7 @@ export class TracProvider implements Provider {
     const fromStr = from.toISOString().split("T")[0];
 
     const url = `${TRAC_BASE}/timeline?from=${fromStr}&daysback=${days}&ticket=on&changeset=on&wiki=on&max=${limit}&format=rss`;
-    const response = await fetch(url, { headers: this.headers() });
+    const response = await this.fetchTrac(url);
 
     if (!response.ok) {
       return JSON.stringify({
@@ -559,7 +562,7 @@ export class TracProvider implements Provider {
     }
 
     const url = `${TRAC_BASE}/report/${id}?format=csv`;
-    const response = await fetch(url, { headers: this.headers() });
+    const response = await this.fetchTrac(url);
 
     if (!response.ok) {
       return {
@@ -581,7 +584,7 @@ export class TracProvider implements Provider {
     // Trac doesn't have a clean API for component listing.
     // We query a minimal set to extract unique components.
     const url = `${TRAC_BASE}/query?status=!closed&max=1&format=csv&group=component&col=component`;
-    const response = await fetch(url, { headers: this.headers() });
+    const response = await this.fetchTrac(url);
 
     if (!response.ok) {
       // Fallback: return well-known components.
@@ -600,6 +603,57 @@ export class TracProvider implements Provider {
     return JSON.stringify({
       components: components.length > 0 ? components : KNOWN_COMPONENTS,
     });
+  }
+
+  private async fetchTrac(url: string): Promise<Response> {
+    const endpoint = getRemoteFetchEndpoint();
+    if (!endpoint) {
+      return fetch(url, { headers: this.headers() });
+    }
+
+    const token = process.env[REMOTE_FETCH_TOKEN_ENV]?.trim();
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ url }),
+    });
+
+    if (!response.ok) {
+      return new Response(await response.text(), {
+        status: response.status,
+        statusText: response.statusText,
+      });
+    }
+
+    const payload = (await response.json()) as {
+      status?: unknown;
+      headers?: unknown;
+      body_base64?: unknown;
+    };
+
+    const status = typeof payload.status === "number" ? payload.status : 502;
+    const responseHeaders =
+      payload.headers && typeof payload.headers === "object"
+        ? Object.fromEntries(
+            Object.entries(payload.headers).map(([name, value]) => [
+              name,
+              String(value),
+            ]),
+          )
+        : undefined;
+    const body =
+      typeof payload.body_base64 === "string"
+        ? Buffer.from(payload.body_base64, "base64")
+        : Buffer.from("");
+
+    return new Response(body, { status, headers: responseHeaders });
   }
 }
 
@@ -646,6 +700,19 @@ function parseExtraHeaders(): Record<string, string> {
   }
 
   return headers;
+}
+
+function getRemoteFetchEndpoint(): string {
+  const endpoint = process.env[REMOTE_FETCH_ENDPOINT_ENV]?.trim();
+  if (!endpoint) return "";
+
+  try {
+    const parsed = new URL(endpoint);
+    if (!/^https?:$/.test(parsed.protocol)) return "";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
 }
 
 function addQueryFilter(

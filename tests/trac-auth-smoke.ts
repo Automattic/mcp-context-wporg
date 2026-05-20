@@ -120,6 +120,41 @@ async function validateAuth(status: number) {
   }
 }
 
+async function validateAuthWithRemoteFetch(status: number) {
+  const originalFetch = globalThis.fetch;
+  const previousEndpoint = process.env.WPORG_TRAC_FETCH_ENDPOINT;
+  const previousToken = process.env.WPORG_TRAC_FETCH_TOKEN;
+  const calls: { url: string; init?: RequestInit }[] = [];
+
+  setEnv("WPORG_TRAC_FETCH_ENDPOINT", "https://example.test/wporg-trac-fetch");
+  setEnv("WPORG_TRAC_FETCH_TOKEN", "remote-token");
+
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), init });
+    return new Response(
+      JSON.stringify({
+        status,
+        headers: { "content-type": "text/csv;charset=utf-8" },
+        body_base64: Buffer.from(status === 200 ? csv : "Forbidden").toString(
+          "base64",
+        ),
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+
+  try {
+    const result = JSON.parse(
+      await new TracProvider().execute("validate-auth", {}),
+    );
+    return { result, calls };
+  } finally {
+    globalThis.fetch = originalFetch;
+    setEnv("WPORG_TRAC_FETCH_ENDPOINT", previousEndpoint);
+    setEnv("WPORG_TRAC_FETCH_TOKEN", previousToken);
+  }
+}
+
 function setEnv(name: string, value: string | undefined) {
   if (value === undefined) {
     delete process.env[name];
@@ -267,5 +302,18 @@ const rejectedAuth = await validateAuth(403);
 assert.equal(rejectedAuth.result.authenticated, false);
 assert.equal(rejectedAuth.result.status, 403);
 assert.equal(rejectedAuth.result.error, "Trac auth validation failed: 403");
+
+const remoteAuth = await validateAuthWithRemoteFetch(200);
+assert.equal(remoteAuth.result.authenticated, true);
+assert.equal(remoteAuth.result.fetch_mode, "remote");
+assert.equal(remoteAuth.calls.length, 1);
+assert.equal(remoteAuth.calls[0].url, "https://example.test/wporg-trac-fetch");
+assert.equal(
+  new Headers(remoteAuth.calls[0].init?.headers).get("authorization"),
+  "Bearer remote-token",
+);
+assert.deepEqual(JSON.parse(String(remoteAuth.calls[0].init?.body)), {
+  url: "https://core.trac.wordpress.org/report/43?format=csv",
+});
 
 console.log("Trac auth smoke passed");

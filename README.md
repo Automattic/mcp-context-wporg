@@ -87,6 +87,8 @@ session.
 | `WPORG_TRAC_COOKIE`           | WordPress.org authentication cookie header value for Trac requests (optional, required for blocked Trac)                                                                                                               |
 | `WPORG_TRAC_USER_AGENT`       | Custom Trac request user agent (optional, defaults to `mcp-context-wporg`)                                                                                                                                             |
 | `WPORG_TRAC_HEADERS_B64_JSON` | Base64-encoded JSON object of additional browser-compatible Trac headers. `Cookie`, `User-Agent`, `Host`, `Authorization`, and `Content-Length` are ignored here and should use dedicated auth fields where supported. |
+| `WPORG_TRAC_FETCH_ENDPOINT`   | Optional HTTPS endpoint that performs Trac fetches from a trusted remote runtime. When set, Trac tools POST `{ "url": "https://core.trac.wordpress.org/..." }` to this endpoint instead of fetching Trac directly.     |
+| `WPORG_TRAC_FETCH_TOKEN`      | Optional bearer token sent to `WPORG_TRAC_FETCH_ENDPOINT` as `Authorization: Bearer <token>`.                                                                                                                          |
 
 ## Development
 
