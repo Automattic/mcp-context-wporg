@@ -1,10 +1,26 @@
 import type { Provider, SourceCapabilityMetadata, ToolDef } from "../types.js";
 
-const TRAC_BASE = "https://core.trac.wordpress.org";
+const DEFAULT_TRAC_INSTANCE = "core";
+const TRAC_INSTANCES = {
+  core: {
+    label: "WordPress Core Trac",
+    baseUrl: "https://core.trac.wordpress.org",
+    authValidationReport: 43,
+  },
+  bbpress: {
+    label: "bbPress Trac",
+    baseUrl: "https://bbpress.trac.wordpress.org",
+    authValidationReport: 1,
+  },
+  buddypress: {
+    label: "BuddyPress Trac",
+    baseUrl: "https://buddypress.trac.wordpress.org",
+    authValidationReport: 1,
+  },
+} as const;
 const REPORT_CACHE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_HISTORY_SCAN_LIMIT = 50;
 const MAX_HISTORY_SCAN_LIMIT = 200;
-const TRAC_AUTH_VALIDATION_REPORT = 43;
 const BLOCKED_EXTRA_HEADER_NAMES = new Set([
   "authorization",
   "connection",
@@ -20,12 +36,32 @@ type ReportCacheEntry = {
 };
 
 type TracComment = { author: string; date: string; text: string };
+type TracInstanceKey = keyof typeof TRAC_INSTANCES;
+type TracInstance = (typeof TRAC_INSTANCES)[TracInstanceKey] & {
+  key: TracInstanceKey;
+};
 
-const reportCache = new Map<number, ReportCacheEntry>();
+const reportCache = new Map<string, ReportCacheEntry>();
+
+const TRAC_INSTANCE_INPUT = {
+  trac: {
+    type: "string",
+    description:
+      'Trac instance to query: "core" (default), "bbpress", or "buddypress". Alias: trac_instance.',
+    enum: Object.keys(TRAC_INSTANCES),
+    default: DEFAULT_TRAC_INSTANCE,
+  },
+  trac_instance: {
+    type: "string",
+    description:
+      'Alias for trac. Supported values: "core", "bbpress", "buddypress".',
+    enum: Object.keys(TRAC_INSTANCES),
+  },
+};
 
 export class TracProvider implements Provider {
   name = "trac";
-  label = "WordPress Core Trac";
+  label = "WordPress.org Trac";
 
   tools(): ToolDef[] {
     return [
@@ -41,10 +77,11 @@ export class TracProvider implements Provider {
       {
         name: "search-tickets",
         description:
-          "Search WordPress Core Trac tickets by keyword, component, status, or resolution.",
+          "Search WordPress.org Trac tickets by keyword, component, status, or resolution.",
         inputSchema: {
           type: "object",
           properties: {
+            ...TRAC_INSTANCE_INPUT,
             query: {
               type: "string",
               description:
@@ -137,6 +174,7 @@ export class TracProvider implements Provider {
         inputSchema: {
           type: "object",
           properties: {
+            ...TRAC_INSTANCE_INPUT,
             id: {
               type: "number",
               description: "Ticket number.",
@@ -151,6 +189,7 @@ export class TracProvider implements Provider {
         inputSchema: {
           type: "object",
           properties: {
+            ...TRAC_INSTANCE_INPUT,
             days: {
               type: "number",
               description: "Number of days to look back (default 7).",
@@ -167,10 +206,11 @@ export class TracProvider implements Provider {
       {
         name: "get-report",
         description:
-          "Get a paginated page of rows from a WordPress Core Trac report.",
+          "Get a paginated page of rows from a WordPress.org Trac report.",
         inputSchema: {
           type: "object",
           properties: {
+            ...TRAC_INSTANCE_INPUT,
             id: {
               type: "number",
               description: "Trac report ID.",
@@ -195,16 +235,20 @@ export class TracProvider implements Provider {
           "Validate that the configured Trac request headers are accepted by protected Trac CSV endpoints.",
         inputSchema: {
           type: "object",
-          properties: {},
+          properties: {
+            ...TRAC_INSTANCE_INPUT,
+          },
         },
       },
       {
         name: "list-components",
         description:
-          "List all Trac components (useful for discovery — shows which areas of WordPress Core exist).",
+          "List all Trac components (useful for discovery — shows which areas exist).",
         inputSchema: {
           type: "object",
-          properties: {},
+          properties: {
+            ...TRAC_INSTANCE_INPUT,
+          },
         },
       },
     ];
@@ -242,6 +286,18 @@ export class TracProvider implements Provider {
         created: "created",
         modified: "modified",
       },
+      metadata: {
+        default_trac_instance: DEFAULT_TRAC_INSTANCE,
+        trac_instances: Object.fromEntries(
+          Object.entries(TRAC_INSTANCES).map(([key, instance]) => [
+            key,
+            {
+              label: instance.label,
+              base_url: instance.baseUrl,
+            },
+          ]),
+        ),
+      },
     };
   }
 
@@ -261,9 +317,9 @@ export class TracProvider implements Provider {
       case "get-report":
         return this.getReport(params);
       case "validate-auth":
-        return this.validateAuth();
+        return this.validateAuth(params);
       case "list-components":
-        return this.listComponents();
+        return this.listComponents(params);
       default:
         return JSON.stringify({ error: `Unknown tool: ${tool}` });
     }
@@ -284,11 +340,15 @@ export class TracProvider implements Provider {
     return headers;
   }
 
-  private async validateAuth(): Promise<string> {
-    const url = `${TRAC_BASE}/report/${TRAC_AUTH_VALIDATION_REPORT}?format=csv`;
+  private async validateAuth(params: Record<string, unknown>): Promise<string> {
+    const tracInstance = resolveTracInstance(params);
+    if ("error" in tracInstance) return JSON.stringify(tracInstance);
+
+    const url = `${tracInstance.baseUrl}/report/${tracInstance.authValidationReport}?format=csv`;
     const response = await fetch(url, { headers: this.headers() });
 
     return JSON.stringify({
+      ...tracMetadata(tracInstance),
       authenticated: response.ok,
       status: response.status,
       endpoint: url,
@@ -305,6 +365,9 @@ export class TracProvider implements Provider {
   private async searchTickets(
     params: Record<string, unknown>,
   ): Promise<string> {
+    const tracInstance = resolveTracInstance(params);
+    if ("error" in tracInstance) return JSON.stringify(tracInstance);
+
     const query = (params.query as string) || "";
     const component = (params.component as string) || "";
     const status = (params.status as string) || "!closed";
@@ -348,11 +411,12 @@ export class TracProvider implements Provider {
       "col=summary&col=status&col=resolution&col=component&col=type&col=priority&col=owner&col=reporter&col=time&col=changetime",
     );
 
-    const url = `${TRAC_BASE}/query?${queryParts.join("&")}`;
+    const url = `${tracInstance.baseUrl}/query?${queryParts.join("&")}`;
     const response = await fetch(url, { headers: this.headers() });
 
     if (!response.ok) {
       return JSON.stringify({
+        ...tracMetadata(tracInstance),
         error: `Trac query failed: ${response.status}`,
       });
     }
@@ -364,17 +428,19 @@ export class TracProvider implements Provider {
 
     for (const ticket of tickets.slice(0, queryLimit)) {
       scanned++;
-      const normalized = normalizeTracQueryTicket(ticket);
+      const normalized = normalizeTracQueryTicket(ticket, tracInstance);
       let detailed =
         !normalized.id || !shouldHydrateQueryTicket(normalized)
           ? normalized
           : normalizeTracQueryTicket(
-              (await this.fetchTicketRow(normalized.id)) || ticket,
+              (await this.fetchTicketRow(tracInstance, normalized.id)) ||
+                ticket,
+              tracInstance,
             );
 
       let comments: TracComment[] | null = null;
       if (detailed.id && (!detailed.created || !detailed.modified)) {
-        comments = await this.fetchTicketComments(detailed.id);
+        comments = await this.fetchTicketComments(tracInstance, detailed.id);
         detailed = addCommentTimestamps(detailed, comments);
       }
 
@@ -383,7 +449,8 @@ export class TracProvider implements Provider {
         continue;
       }
 
-      comments = comments || (await this.fetchTicketComments(detailed.id));
+      comments =
+        comments || (await this.fetchTicketComments(tracInstance, detailed.id));
       const historyMatch = historyQuery
         ? findMatchingHistoryComment(comments, historyQuery)
         : null;
@@ -424,6 +491,7 @@ export class TracProvider implements Provider {
       : normalizedTickets;
 
     return JSON.stringify({
+      ...tracMetadata(tracInstance),
       count: returnedTickets.length,
       tickets: returnedTickets,
       search_mode: historyQuery
@@ -446,30 +514,38 @@ export class TracProvider implements Provider {
   }
 
   private async getTicket(params: Record<string, unknown>): Promise<string> {
+    const tracInstance = resolveTracInstance(params);
+    if ("error" in tracInstance) return JSON.stringify(tracInstance);
+
     const id = params.id as number;
     if (!id) return JSON.stringify({ error: "Ticket ID is required." });
 
-    const ticket = await this.fetchTicketRow(id);
+    const ticket = await this.fetchTicketRow(tracInstance, id);
 
     if (!ticket) {
-      return JSON.stringify({ error: `Ticket ${id} not found.` });
+      return JSON.stringify({
+        ...tracMetadata(tracInstance),
+        error: `Ticket ${id} not found.`,
+      });
     }
 
     // Also fetch the RSS feed for comments/changes.
-    const comments = await this.fetchTicketComments(id);
+    const comments = await this.fetchTicketComments(tracInstance, id);
 
     return JSON.stringify({
-      ...normalizeTracQueryTicket(ticket),
+      ...tracMetadata(tracInstance),
+      ...normalizeTracQueryTicket(ticket, tracInstance),
       id,
-      url: `${TRAC_BASE}/ticket/${id}`,
+      url: `${tracInstance.baseUrl}/ticket/${id}`,
       comments,
     });
   }
 
   private async fetchTicketRow(
+    tracInstance: TracInstance,
     id: string | number,
   ): Promise<Record<string, string> | null> {
-    const url = `${TRAC_BASE}/ticket/${id}?format=csv`;
+    const url = `${tracInstance.baseUrl}/ticket/${id}?format=csv`;
     const response = await fetch(url, { headers: this.headers() });
 
     if (!response.ok) {
@@ -482,10 +558,11 @@ export class TracProvider implements Provider {
   }
 
   private async fetchTicketComments(
+    tracInstance: TracInstance,
     id: string | number,
   ): Promise<TracComment[]> {
     try {
-      const rssUrl = `${TRAC_BASE}/ticket/${id}?format=rss`;
+      const rssUrl = `${tracInstance.baseUrl}/ticket/${id}?format=rss`;
       const rssResponse = await fetch(rssUrl, { headers: this.headers() });
       if (rssResponse.ok) {
         const rssText = await rssResponse.text();
@@ -499,6 +576,9 @@ export class TracProvider implements Provider {
   }
 
   private async getTimeline(params: Record<string, unknown>): Promise<string> {
+    const tracInstance = resolveTracInstance(params);
+    if ("error" in tracInstance) return JSON.stringify(tracInstance);
+
     const days = Math.min((params.days as number) || 7, 30);
     const limit = Math.min((params.limit as number) || 20, 50);
 
@@ -506,11 +586,12 @@ export class TracProvider implements Provider {
     from.setDate(from.getDate() - days);
     const fromStr = from.toISOString().split("T")[0];
 
-    const url = `${TRAC_BASE}/timeline?from=${fromStr}&daysback=${days}&ticket=on&changeset=on&wiki=on&max=${limit}&format=rss`;
+    const url = `${tracInstance.baseUrl}/timeline?from=${fromStr}&daysback=${days}&ticket=on&changeset=on&wiki=on&max=${limit}&format=rss`;
     const response = await fetch(url, { headers: this.headers() });
 
     if (!response.ok) {
       return JSON.stringify({
+        ...tracMetadata(tracInstance),
         error: `Timeline fetch failed: ${response.status}`,
       });
     }
@@ -519,6 +600,7 @@ export class TracProvider implements Provider {
     const items = parseRssItems(rssText);
 
     return JSON.stringify({
+      ...tracMetadata(tracInstance),
       days,
       count: items.length,
       items,
@@ -526,39 +608,50 @@ export class TracProvider implements Provider {
   }
 
   private async getReport(params: Record<string, unknown>): Promise<string> {
+    const tracInstance = resolveTracInstance(params);
+    if ("error" in tracInstance) return JSON.stringify(tracInstance);
+
     const id = clampNumber(params.id, 0, 1, Number.MAX_SAFE_INTEGER);
     if (!id) return JSON.stringify({ error: "Report ID is required." });
 
     const limit = clampNumber(params.limit, 20, 1, 100);
     const offset = clampNumber(params.offset, 0, 0, Number.MAX_SAFE_INTEGER);
 
-    const rows = await this.getReportRows(id);
+    const rows = await this.getReportRows(tracInstance, id);
     if ("error" in rows) {
-      return JSON.stringify(rows.error);
+      return JSON.stringify({
+        ...tracMetadata(tracInstance),
+        ...rows.error,
+      });
     }
 
     const page = rows.slice(offset, offset + limit);
 
     return JSON.stringify({
+      ...tracMetadata(tracInstance),
       report: id,
       total: rows.length,
       count: page.length,
       offset,
       limit,
-      tickets: page.map(normalizeReportTicket),
+      tickets: page.map((ticket) =>
+        normalizeReportTicket(ticket, tracInstance),
+      ),
     });
   }
 
   private async getReportRows(
+    tracInstance: TracInstance,
     id: number,
   ): Promise<Record<string, string>[] | { error: { error: string } }> {
     const now = Date.now();
-    const cached = reportCache.get(id);
+    const cacheKey = `${tracInstance.key}:${id}`;
+    const cached = reportCache.get(cacheKey);
     if (cached && cached.expiresAt > now) {
       return cached.rows;
     }
 
-    const url = `${TRAC_BASE}/report/${id}?format=csv`;
+    const url = `${tracInstance.baseUrl}/report/${id}?format=csv`;
     const response = await fetch(url, { headers: this.headers() });
 
     if (!response.ok) {
@@ -569,7 +662,7 @@ export class TracProvider implements Provider {
 
     const csv = await response.text();
     const rows = parseCsv(csv);
-    reportCache.set(id, {
+    reportCache.set(cacheKey, {
       expiresAt: now + REPORT_CACHE_TTL_MS,
       rows,
     });
@@ -577,15 +670,21 @@ export class TracProvider implements Provider {
     return rows;
   }
 
-  private async listComponents(): Promise<string> {
+  private async listComponents(
+    params: Record<string, unknown>,
+  ): Promise<string> {
+    const tracInstance = resolveTracInstance(params);
+    if ("error" in tracInstance) return JSON.stringify(tracInstance);
+
     // Trac doesn't have a clean API for component listing.
     // We query a minimal set to extract unique components.
-    const url = `${TRAC_BASE}/query?status=!closed&max=1&format=csv&group=component&col=component`;
+    const url = `${tracInstance.baseUrl}/query?status=!closed&max=1&format=csv&group=component&col=component`;
     const response = await fetch(url, { headers: this.headers() });
 
     if (!response.ok) {
       // Fallback: return well-known components.
       return JSON.stringify({
+        ...tracMetadata(tracInstance),
         components: KNOWN_COMPONENTS,
       });
     }
@@ -598,6 +697,7 @@ export class TracProvider implements Provider {
     ].sort();
 
     return JSON.stringify({
+      ...tracMetadata(tracInstance),
       components: components.length > 0 ? components : KNOWN_COMPONENTS,
     });
   }
@@ -615,6 +715,37 @@ function clampNumber(
   if (!Number.isFinite(parsed)) return defaultValue;
 
   return Math.min(Math.max(Math.floor(parsed), min), max);
+}
+
+function resolveTracInstance(
+  params: Record<string, unknown>,
+): TracInstance | { error: string; supported_trac_instances: string[] } {
+  const rawValue = params.trac ?? params.trac_instance ?? DEFAULT_TRAC_INSTANCE;
+  const key = String(rawValue).toLowerCase().trim();
+
+  if (!isTracInstanceKey(key)) {
+    return {
+      error: `Unsupported Trac instance: ${String(rawValue)}`,
+      supported_trac_instances: Object.keys(TRAC_INSTANCES),
+    };
+  }
+
+  return {
+    key,
+    ...TRAC_INSTANCES[key],
+  };
+}
+
+function isTracInstanceKey(key: string): key is TracInstanceKey {
+  return key in TRAC_INSTANCES;
+}
+
+function tracMetadata(tracInstance: TracInstance) {
+  return {
+    trac_instance: tracInstance.key,
+    trac_label: tracInstance.label,
+    trac_base_url: tracInstance.baseUrl,
+  };
 }
 
 function parseExtraHeaders(): Record<string, string> {
@@ -658,7 +789,10 @@ function addQueryFilter(
   queryParts.push(`${name}=${encodeURIComponent(String(value))}`);
 }
 
-function normalizeReportTicket(row: Record<string, string>) {
+function normalizeReportTicket(
+  row: Record<string, string>,
+  tracInstance: TracInstance,
+) {
   const id = row.ticket || row.id || "";
 
   return {
@@ -675,11 +809,14 @@ function normalizeReportTicket(row: Record<string, string>) {
     created: normalizeTracTimestamp(row._created || row.created || row.time),
     modified: normalizeTracTimestamp(row.modified || row.changetime),
     description: row._description || row.description || "",
-    url: id ? `${TRAC_BASE}/ticket/${id}` : "",
+    url: id ? `${tracInstance.baseUrl}/ticket/${id}` : "",
   };
 }
 
-function normalizeTracQueryTicket(row: Record<string, string>) {
+function normalizeTracQueryTicket(
+  row: Record<string, string>,
+  tracInstance: TracInstance,
+) {
   const id = row.ticket || row.id || "";
 
   return {
@@ -697,7 +834,7 @@ function normalizeTracQueryTicket(row: Record<string, string>) {
     created: normalizeTracTimestamp(row.created || row.time || row._created),
     modified: normalizeTracTimestamp(row.modified || row.changetime),
     description: row.description || row._description || "",
-    url: id ? `${TRAC_BASE}/ticket/${id}` : "",
+    url: id ? `${tracInstance.baseUrl}/ticket/${id}` : "",
   };
 }
 

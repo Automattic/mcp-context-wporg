@@ -117,6 +117,8 @@ await withFetch(
       calls[0],
       "https://core.trac.wordpress.org/report/43?format=csv",
     );
+    assert.equal(firstPage.trac_instance, "core");
+    assert.equal(firstPage.trac_base_url, "https://core.trac.wordpress.org");
     assert.equal(firstPage.report, 43);
     assert.equal(firstPage.total, 10);
     assert.equal(firstPage.count, 5);
@@ -218,12 +220,45 @@ try {
   Date.now = originalNow;
 }
 
+await withFetch(
+  new Response(reportCsv, { status: 200 }),
+  async (trac, calls) => {
+    const corePage = JSON.parse(
+      await trac.execute("get-report", { id: 48, offset: 0, limit: 1 }),
+    );
+    const bbpressPage = JSON.parse(
+      await trac.execute("get-report", {
+        trac: "bbpress",
+        id: 48,
+        offset: 0,
+        limit: 1,
+      }),
+    );
+
+    assert.deepEqual(calls, [
+      "https://core.trac.wordpress.org/report/48?format=csv",
+      "https://bbpress.trac.wordpress.org/report/48?format=csv",
+    ]);
+    assert.equal(corePage.trac_instance, "core");
+    assert.equal(bbpressPage.trac_instance, "bbpress");
+    assert.equal(
+      bbpressPage.tickets[0].url,
+      "https://bbpress.trac.wordpress.org/ticket/50070",
+    );
+  },
+);
+
 await withFetch(new Response("nope", { status: 503 }), async (trac) => {
   const result = JSON.parse(
     await trac.execute("get-report", { id: 99, offset: 0, limit: 5 }),
   );
 
-  assert.deepEqual(result, { error: "Trac report 99 fetch failed: 503" });
+  assert.deepEqual(result, {
+    trac_instance: "core",
+    trac_label: "WordPress Core Trac",
+    trac_base_url: "https://core.trac.wordpress.org",
+    error: "Trac report 99 fetch failed: 503",
+  });
 });
 
 console.log("Trac report smoke passed");
