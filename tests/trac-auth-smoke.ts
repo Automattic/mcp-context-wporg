@@ -76,6 +76,25 @@ async function searchTickets() {
   }
 }
 
+async function searchTicketsOnTrac(params: Record<string, unknown>) {
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+
+  globalThis.fetch = async (input: RequestInfo | URL) => {
+    calls.push(String(input));
+    return new Response(csv, { status: 200 });
+  };
+
+  try {
+    const result = JSON.parse(
+      await new TracProvider().execute("search-tickets", params),
+    );
+    return { result, calls };
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 async function searchTicketsWithSparseQuery() {
   const originalFetch = globalThis.fetch;
   const calls: string[] = [];
@@ -231,6 +250,8 @@ assert.equal(
 );
 
 const searchResult = await searchTickets();
+assert.equal(searchResult.trac_instance, "core");
+assert.equal(searchResult.trac_base_url, "https://core.trac.wordpress.org");
 assert.equal(searchResult.count, 1);
 assert.equal(searchResult.tickets[0].id, 1);
 assert.equal(searchResult.tickets[0].summary, "First ticket");
@@ -255,7 +276,46 @@ assert.equal(
   true,
 );
 
+const bbpressSearch = await searchTicketsOnTrac({
+  trac: "bbpress",
+  query: "blocks",
+});
+assert.equal(bbpressSearch.result.trac_instance, "bbpress");
+assert.equal(
+  bbpressSearch.result.trac_base_url,
+  "https://bbpress.trac.wordpress.org",
+);
+assert.equal(
+  bbpressSearch.calls[0].startsWith(
+    "https://bbpress.trac.wordpress.org/query?",
+  ),
+  true,
+);
+
+const buddypressSearch = await searchTicketsOnTrac({
+  trac_instance: "buddypress",
+  query: "blocks",
+});
+assert.equal(buddypressSearch.result.trac_instance, "buddypress");
+assert.equal(
+  buddypressSearch.calls[0].startsWith(
+    "https://buddypress.trac.wordpress.org/query?",
+  ),
+  true,
+);
+
+const invalidTrac = await searchTicketsOnTrac({
+  trac: "meta",
+  query: "blocks",
+});
+assert.deepEqual(invalidTrac.result, {
+  error: "Unsupported Trac instance: meta",
+  supported_trac_instances: ["core", "bbpress", "buddypress"],
+});
+assert.equal(invalidTrac.calls.length, 0);
+
 const validAuth = await validateAuth(200);
+assert.equal(validAuth.result.trac_instance, "core");
 assert.equal(validAuth.result.authenticated, true);
 assert.equal(validAuth.result.status, 200);
 assert.equal(

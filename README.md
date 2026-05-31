@@ -10,7 +10,7 @@ Designed to work with [Intelligence](https://github.com/Automattic/intelligence)
 | ---------- | --------------------------------------------------------------------- | ------------------------------------------------ |
 | **make**   | Make WordPress blogs (core, meta, design, etc.)                       | Working                                          |
 | **github** | WordPress + wp-cli GitHub orgs (every repo, queryable via search API) | Working                                          |
-| **trac**   | WordPress Core Trac (tickets, changesets, timeline)                   | Requires WordPress.org auth for bot-like traffic |
+| **trac**   | WordPress.org Trac instances: Core, bbPress, BuddyPress               | Requires WordPress.org auth for bot-like traffic |
 
 ## Usage
 
@@ -69,10 +69,13 @@ parameters when you want a focused view.
 
 ### Trac provider tools
 
-Core Trac can return `403` for unauthenticated bot-like traffic. Set
+Trac can return `403` for unauthenticated bot-like traffic. Set
 `WPORG_TRAC_COOKIE` when using the Trac provider persistently; a dedicated
 WordPress.org user or service account is preferred over a personal browser
 session.
+
+Trac tools default to Core Trac. Pass `trac` or `trac_instance` as `core`,
+`bbpress`, or `buddypress` to query another Trac instance.
 
 - `search-tickets` — Search Trac tickets
 - `get-ticket` — Ticket details + comments

@@ -19,6 +19,7 @@ export interface SourceCapabilityMetadata {
     fetch?: Record<string, unknown>;
   };
   fields: Record<string, string>;
+  metadata?: Record<string, unknown>;
 }
 
 /**

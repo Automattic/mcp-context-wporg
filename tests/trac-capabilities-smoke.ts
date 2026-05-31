@@ -35,6 +35,23 @@ assert.deepEqual(capabilities, {
     created: "created",
     modified: "modified",
   },
+  metadata: {
+    default_trac_instance: "core",
+    trac_instances: {
+      core: {
+        label: "WordPress Core Trac",
+        base_url: "https://core.trac.wordpress.org",
+      },
+      bbpress: {
+        label: "bbPress Trac",
+        base_url: "https://bbpress.trac.wordpress.org",
+      },
+      buddypress: {
+        label: "BuddyPress Trac",
+        base_url: "https://buddypress.trac.wordpress.org",
+      },
+    },
+  },
 });
 
 const toolNames = provider.tools().map((tool) => tool.name);
@@ -52,6 +69,24 @@ assert.equal(
   toolNames.includes(capabilities.capabilities.fetch?.tool as string),
   true,
 );
+
+for (const tool of provider
+  .tools()
+  .filter((item) => item.name !== "describe-capabilities")) {
+  assert.deepEqual(tool.inputSchema.properties.trac, {
+    type: "string",
+    description:
+      'Trac instance to query: "core" (default), "bbpress", or "buddypress". Alias: trac_instance.',
+    enum: ["core", "bbpress", "buddypress"],
+    default: "core",
+  });
+  assert.deepEqual(tool.inputSchema.properties.trac_instance, {
+    type: "string",
+    description:
+      'Alias for trac. Supported values: "core", "bbpress", "buddypress".',
+    enum: ["core", "bbpress", "buddypress"],
+  });
+}
 
 const exposedCapabilities = JSON.parse(
   await provider.execute("describe-capabilities", {}),
