@@ -2,7 +2,7 @@
 
 MCP context server for WordPress.org — provides AI agents with access to WordPress.org project data via the load-provider / execute-tool meta-tool pattern.
 
-Designed to work with [Intelligence](https://github.com/Automattic/intelligence) as a named context server alongside ContextA8C, but usable standalone with any MCP client.
+Designed for use with any MCP client.
 
 ## Providers
 
@@ -14,11 +14,15 @@ Designed to work with [Intelligence](https://github.com/Automattic/intelligence)
 
 ## Usage
 
-### With Intelligence
+### With an MCP client
 
-```bash
-# Add as a named context server to an existing Intelligence agent
-wp intelligence config set --context-server='{"command":"node","args":["/path/to/mcp-context-wporg/dist/index.js"],"load_provider_tool":"wporg-load-provider","execute_tool_tool":"wporg-execute-tool","server_label":"WordPress.org"}' --context-server-key=wporg
+Configure your MCP client to launch the built server:
+
+```json
+{
+  "command": "node",
+  "args": ["/path/to/mcp-context-wporg/dist/index.js"]
+}
 ```
 
 ### With Claude Code
