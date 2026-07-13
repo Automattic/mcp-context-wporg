@@ -246,6 +246,12 @@ assert.equal(
 );
 assert.equal(
   authenticatedCalls.some((call) => call.url.includes("group=component")),
+  false,
+);
+assert.equal(
+  authenticatedCalls.some(
+    (call) => call.url === "https://core.trac.wordpress.org/query",
+  ),
   true,
 );
 

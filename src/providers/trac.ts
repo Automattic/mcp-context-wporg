@@ -19,6 +19,7 @@ const TRAC_INSTANCES = {
   },
 } as const;
 const REPORT_CACHE_TTL_MS = 5 * 60 * 1000;
+const COMPONENT_CACHE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_HISTORY_SCAN_LIMIT = 50;
 const MAX_HISTORY_SCAN_LIMIT = 200;
 const BLOCKED_EXTRA_HEADER_NAMES = new Set([
@@ -35,6 +36,11 @@ type ReportCacheEntry = {
   rows: Record<string, string>[];
 };
 
+type ComponentCacheEntry = {
+  components: string[];
+  expiresAt: number;
+};
+
 type TracComment = { author: string; date: string; text: string };
 type TracInstanceKey = keyof typeof TRAC_INSTANCES;
 type TracInstance = (typeof TRAC_INSTANCES)[TracInstanceKey] & {
@@ -42,6 +48,7 @@ type TracInstance = (typeof TRAC_INSTANCES)[TracInstanceKey] & {
 };
 
 const reportCache = new Map<string, ReportCacheEntry>();
+const componentCache = new Map<string, ComponentCacheEntry>();
 
 const TRAC_INSTANCE_INPUT = {
   trac: {
@@ -676,29 +683,39 @@ export class TracProvider implements Provider {
     const tracInstance = resolveTracInstance(params);
     if ("error" in tracInstance) return JSON.stringify(tracInstance);
 
-    // Trac doesn't have a clean API for component listing.
-    // We query a minimal set to extract unique components.
-    const url = `${tracInstance.baseUrl}/query?status=!closed&max=1&format=csv&group=component&col=component`;
-    const response = await fetch(url, { headers: this.headers() });
-
-    if (!response.ok) {
-      // Fallback: return well-known components.
+    const now = Date.now();
+    const cached = componentCache.get(tracInstance.key);
+    if (cached && cached.expiresAt > now) {
       return JSON.stringify({
         ...tracMetadata(tracInstance),
-        components: KNOWN_COMPONENTS,
+        components: cached.components,
       });
     }
 
-    // The grouped query returns components in the CSV. Parse them.
-    const csv = await response.text();
-    const rows = parseCsv(csv);
-    const components = [
-      ...new Set(rows.map((r) => r.component).filter(Boolean)),
-    ].sort();
+    let components: string[] = [];
+    try {
+      const response = await fetch(`${tracInstance.baseUrl}/query`, {
+        headers: this.headers(),
+      });
+      if (response.ok) {
+        components = parseTracComponents(await response.text());
+      }
+    } catch {
+      // The static list keeps discovery available when Trac is unavailable.
+    }
+
+    if (components.length) {
+      componentCache.set(tracInstance.key, {
+        components,
+        expiresAt: now + COMPONENT_CACHE_TTL_MS,
+      });
+    } else {
+      components = KNOWN_COMPONENTS;
+    }
 
     return JSON.stringify({
       ...tracMetadata(tracInstance),
-      components: components.length > 0 ? components : KNOWN_COMPONENTS,
+      components,
     });
   }
 }
@@ -959,6 +976,41 @@ function parseCsvRecords(csv: string): string[][] {
   return records;
 }
 
+function parseTracComponents(html: string): string[] {
+  const select = /<select\b([^>]*)>([\s\S]*?)<\/select>/gi;
+  let selectMatch: RegExpExecArray | null;
+
+  while ((selectMatch = select.exec(html)) !== null) {
+    if (!/\bname\s*=\s*(["'])component\1/i.test(selectMatch[1])) {
+      continue;
+    }
+
+    const components = new Set<string>();
+    const option = /<option\b([^>]*)>([\s\S]*?)<\/option>/gi;
+    let optionMatch: RegExpExecArray | null;
+    while ((optionMatch = option.exec(selectMatch[2])) !== null) {
+      const valueMatch = /\bvalue\s*=\s*(["'])([\s\S]*?)\1/i.exec(
+        optionMatch[1],
+      );
+      const value = decodeHtml(valueMatch?.[2] || "").trim();
+      if (value) components.add(value);
+    }
+
+    return [...components].sort();
+  }
+
+  return [];
+}
+
+function decodeHtml(value: string): string {
+  return value
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">");
+}
+
 function parseRssComments(
   rss: string,
 ): { author: string; date: string; text: string }[] {
@@ -1016,6 +1068,7 @@ function extractTag(xml: string, tag: string): string | null {
 }
 
 const KNOWN_COMPONENTS = [
+  "Abilities API",
   "Administration",
   "Bootstrap/Load",
   "Build/Test Tools",
